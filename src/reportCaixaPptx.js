@@ -180,30 +180,14 @@ function slideSemana(r, sub, n = 1) {
 
   let y = 3.22;
 
-  // O acumulado do projeto, numa faixa só. Os quatro cartões em cima são a
-  // semana; esta linha responde à outra pergunta — quanto já entrou e saiu
-  // desde o primeiro movimento. Fica numa faixa estreita em vez de em
-  // cartões próprios para não competir com a semana, que é o assunto do
-  // slide, e some quando não há dados em vez de mostrar zeros.
-  const t = r.total;
-  if (t && t.n > 0) {
-    const desde = t.primeira
-      ? `${t.primeira.slice(8, 10)}/${t.primeira.slice(5, 7)}/${t.primeira.slice(0, 4)}`
-      : "";
-    f.push(caixa(X0, y, LARGURA, 0.34, { fill: "F3F0EA", linha: C.linha, raio: 0.04,
-      paras: par([
-        { t: "Realizado total", sz: 9.5, b: true, cor: C.tinta, fonte: K },
-        { t: desde ? `  desde ${desde}  ·  ` : "  ·  ", sz: 9.5, cor: C.suave, fonte: K },
-        { t: `${t.n} ${t.n === 1 ? "movimento" : "movimentos"}`, sz: 9.5, cor: C.suave, fonte: K },
-        { t: "     entrou ", sz: 9.5, cor: C.suave, fonte: K },
-        { t: eur(t.entradas), sz: 9.5, b: true, cor: C.verde, fonte: K },
-        { t: "     saiu ", sz: 9.5, cor: C.suave, fonte: K },
-        { t: eur(t.saidas), sz: 9.5, b: true, cor: C.vermelho, fonte: K },
-        { t: "     líquido ", sz: 9.5, cor: C.suave, fonte: K },
-        { t: eur(t.liquido), sz: 9.5, b: true, cor: sinal(t.liquido), fonte: K },
-      ]), opts: { anchor: "ctr", margem: 0.14 } }));
-    y += 0.42;
-  }
+  // A faixa do "Realizado total" vivia aqui — o acumulado desde o primeiro
+  // movimento da conta. Saiu: este slide é sobre os últimos dias, e um total
+  // de quatro milhões ao lado de uma semana de quinze mil não se compara com
+  // nada do resto do deck. O tipo de report não é esse.
+  //
+  // Com ela saiu também a leitura que a alimentava (lerCaixaTotal), que
+  // paginava a tabela de movimentos inteira de cada vez que se gerava o
+  // report, para imprimir uma linha.
 
   const intra = s.intraGrupo || { n: 0, total: 0 };
   if (intra.n > 0) {

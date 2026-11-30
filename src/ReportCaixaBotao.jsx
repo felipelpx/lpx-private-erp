@@ -10,7 +10,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { useState } from "react";
-import { lerCaixaSemana, lerCaixaTotal } from "./hooks.js";
+import { lerCaixaSemana } from "./hooks.js";
 import { empresaDoProjeto } from "./empresas.js";
 import { DIAS_DO_REPORT, construirReportCaixa, hoje7DiasAntes } from "./reportCaixa.js";
 import { gerarReportCaixaPptx } from "./reportCaixaPptx.js";
@@ -40,14 +40,6 @@ export default function BotaoReportCaixa({
     try {
       const de = hoje7DiasAntes(hoje, dias);
       const { saldoAnterior, movimentos, erro } = await lerCaixaSemana(contaIds, de, hoje);
-      // O acumulado do projeto, para a faixa do slide 1. Se falhar, o report
-      // sai na mesma — sem essa linha, que é melhor do que não sair de todo.
-      // O try/catch cobre mais do que um .catch() encadeado: apanha também o
-      // caso de a função rebentar em vez de devolver uma promessa rejeitada.
-      let realizadoTotal = null;
-      try { realizadoTotal = await lerCaixaTotal(contaIds); }
-      catch { realizadoTotal = null; }
-
       // Um erro a ler o extrato não pode dar um report silenciosamente errado:
       // ou se diz, ou não se gera.
       if (erro) {
@@ -60,7 +52,6 @@ export default function BotaoReportCaixa({
       const r = construirReportCaixa({
         nomeEmpresa, hoje, dias, nMeses,
         saldoAtual, saldoAnterior, movimentos, meses, vencido, rubricaDoItem,
-        realizadoTotal,
         faturas, empresa, fracoes, empresaDe: empresaDoProjeto,
       });
 

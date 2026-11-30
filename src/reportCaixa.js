@@ -620,9 +620,6 @@ export function construirReportCaixa({
   nomeEmpresa = "", hoje = new Date().toISOString().slice(0, 10),
   saldoAtual = 0, saldoAnterior = 0, movimentos = [],
   meses = [], vencido = 0, dias = DIAS_DO_REPORT, nMeses = 6, faturas = [], empresa = null,
-  // O acumulado desde o primeiro movimento (ver lerCaixaTotal). Fica opcional
-  // de propósito: sem ele o report sai como sempre saiu, só sem essa linha.
-  realizadoTotal = null,
   // Em que rubrica cai cada lançamento. É a MESMA função que o Fluxo Futuro
   // usa para desenhar a matriz — por isso o slide sai com as mesmas linhas
   // que estão no ecrã, e não com uma arrumação paralela.
@@ -672,14 +669,6 @@ export function construirReportCaixa({
     saldoAtual: arred2(saldoAtual), vencido: arred2(vencido), saldoInicial,
     semana, porPagar, mes, futuro, matriz, matrizMes,
     fracoes: estadoDasFracoes({ fracoes, empresa, empresaDe }),
-    total: realizadoTotal ? {
-      entradas: arred2(realizadoTotal.entradas),
-      saidas:   arred2(realizadoTotal.saidas),
-      liquido:  arred2(num(realizadoTotal.entradas) - num(realizadoTotal.saidas)),
-      n: realizadoTotal.n || 0,
-      primeira: realizadoTotal.primeira || null,
-      ultima: realizadoTotal.ultima || null,
-    } : null,
     conclusoes: conclusoes({ semana, mes, futuro, vencido, saldoAtual, porPagar, dias }),
   };
 }
