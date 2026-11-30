@@ -12,12 +12,14 @@
 import { useState } from "react";
 import { lerCaixaSemana, lerCaixaTotal } from "./hooks.js";
 import { empresaDoProjeto } from "./empresas.js";
-import { construirReportCaixa, hoje7DiasAntes } from "./reportCaixa.js";
+import { DIAS_DO_REPORT, construirReportCaixa, hoje7DiasAntes } from "./reportCaixa.js";
 import { gerarReportCaixaPptx } from "./reportCaixaPptx.js";
 
 export default function BotaoReportCaixa({
   nomeEmpresa, contaIds = [], meses = [], saldoAtual = 0, vencido = 0,
-  hoje = new Date().toISOString().slice(0, 10), dias = 7,
+  hoje = new Date().toISOString().slice(0, 10),
+  // A janela do realizado vem do módulo, para não haver dois números.
+  dias = DIAS_DO_REPORT,
   // O mês corrente MAIS seis: a primeira coluna da matriz é o mês em que se
   // está, por isso 6 dava corrente + 5.
   nMeses = 7,

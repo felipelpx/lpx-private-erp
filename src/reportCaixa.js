@@ -39,7 +39,17 @@ export const rotuloMesLongo = (key) => {
 };
 
 /** AAAA-MM-DD de há N dias. */
-export function hoje7DiasAntes(hojeISO, dias = 7) {
+/**
+ * A janela do realizado no report de caixa, em dias.
+ *
+ * Vive aqui e só aqui. O botão do ecrã importa-a, o construtor usa-a por
+ * omissão e os rótulos do deck derivam dela — assim não há um 7 escrito num
+ * sítio e um 8 noutro, que foi como o título do fluxo futuro chegou a dizer
+ * "Próximos 6 Meses" por cima de sete colunas.
+ */
+export const DIAS_DO_REPORT = 8;
+
+export function hoje7DiasAntes(hojeISO, dias = DIAS_DO_REPORT) {
   const d = new Date(`${String(hojeISO).slice(0, 10)}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - dias);
   return d.toISOString().slice(0, 10);
@@ -125,7 +135,8 @@ export function emparelharIntraGrupo(movimentos = [], { janelaDias = 3 } = {}) {
  * SLIDE 1 — a semana que passou.
  *
  * @param saldoAtual     o que está na conta hoje
- * @param saldoAnterior  o que estava há 7 dias (lido do extrato, não deduzido)
+ * @param saldoAnterior  o que estava no início da janela (lido do extrato,
+ *                        não deduzido)
  * @param movimentos     os movimentos do período, do extrato
  *
  * O saldo anterior vem do EXTRATO, não de uma subtração: se os dois não
@@ -293,7 +304,10 @@ export function proximosMeses({ meses = [], saldoInicial = 0, n = 6 } = {}) {
  * report sem conclusões nenhumas.
  */
 export function conclusoes({ semana = null, mes = null, futuro = null,
-                             vencido = 0, saldoAtual = 0, porPagar = null } = {}) {
+                             vencido = 0, saldoAtual = 0, porPagar = null,
+                             // A janela em dias, só para o texto dos avisos
+                             // não dizer "semana" quando já não é uma.
+                             dias = DIAS_DO_REPORT } = {}) {
   const out = [];
   // À portuguesa, com PONTO nos milhares — a mesma composição dos slides. O
   // Intl do browser usa um espaço estreito que, impresso, parece um erro.
@@ -368,7 +382,7 @@ export function conclusoes({ semana = null, mes = null, futuro = null,
   if (semana && !semana.fecha) {
     out.push({
       grau: "atencao",
-      titulo: "O extrato da semana não fecha",
+      titulo: `O extrato dos últimos ${dias} dias não fecha`,
       texto: `A variação do saldo (${eur(semana.variacao)}) não bate com os movimentos `
            + `importados (${eur(semana.explicada)}): faltam ${eur(semana.porExplicar)} por explicar. `
            + `Provavelmente há extrato por importar.`,
@@ -603,7 +617,7 @@ export function estadoDasFracoes({ fracoes = [], empresa = null,
 export function construirReportCaixa({
   nomeEmpresa = "", hoje = new Date().toISOString().slice(0, 10),
   saldoAtual = 0, saldoAnterior = 0, movimentos = [],
-  meses = [], vencido = 0, dias = 7, nMeses = 6, faturas = [], empresa = null,
+  meses = [], vencido = 0, dias = DIAS_DO_REPORT, nMeses = 6, faturas = [], empresa = null,
   // O acumulado desde o primeiro movimento (ver lerCaixaTotal). Fica opcional
   // de propósito: sem ele o report sai como sempre saiu, só sem essa linha.
   realizadoTotal = null,
@@ -664,7 +678,7 @@ export function construirReportCaixa({
       primeira: realizadoTotal.primeira || null,
       ultima: realizadoTotal.ultima || null,
     } : null,
-    conclusoes: conclusoes({ semana, mes, futuro, vencido, saldoAtual, porPagar }),
+    conclusoes: conclusoes({ semana, mes, futuro, vencido, saldoAtual, porPagar, dias }),
   };
 }
 

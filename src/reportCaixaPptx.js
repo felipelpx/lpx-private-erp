@@ -138,7 +138,13 @@ const linhaTab = (ts, { zebra = false, forte = false, altura = 0.30 } = {}) => (
 function slideSemana(r, sub) {
   const s = r.semana;
   const pp = r.porPagar || { n: 0, total: 0, estados: [], maiores: [] };
-  const f = [...moldura("Caixa — Últimos 7 Dias", sub, 1)];
+  // A janela vem dos dados, não está escrita à mão. Já aconteceu num título
+  // deste mesmo deck: dizia "Próximos 6 Meses" quando mostrava sete colunas.
+  // Um rótulo que não acompanha o número que descreve é pior do que não
+  // haver rótulo, porque ninguém desconfia dele.
+  const nd = Math.max(1, Math.round(Number(r.dias) || 7));
+  const janela = `${nd} dias`;
+  const f = [...moldura(`Caixa — Últimos ${nd} Dias`, sub, 1)];
 
   // Quatro cartões: os dois saldos lado a lado, e a seguir o que os liga.
   //
@@ -161,10 +167,10 @@ function slideSemana(r, sub) {
   f.push(cartao(col(1), 1.66, cx, 1.40, "Caixa hoje",
                 eur(s.saldoAtual), { cor: sinal(s.saldoAtual), szValor: 21,
                 nota: `variação de ${eur(s.variacao)}` }));
-  f.push(cartao(col(2), 1.66, cx, 1.40, "Entrou nestes 7 dias",
+  f.push(cartao(col(2), 1.66, cx, 1.40, `Entrou nestes ${janela}`,
                 eur(s.entradas), { cor: C.verde, szValor: 21,
                 nota: s.entradas > 0.005 ? "recebimentos do período" : "sem entradas no período" }));
-  f.push(cartao(col(3), 1.66, cx, 1.40, "Saiu nestes 7 dias",
+  f.push(cartao(col(3), 1.66, cx, 1.40, `Saiu nestes ${janela}`,
                 eur(s.saidas), { cor: C.vermelho, szValor: 21,
                 nota: s.saidas > 0.005 ? "pagamentos do período" : "sem saídas no período" }));
 
@@ -300,7 +306,7 @@ function slideSemana(r, sub) {
   };
 
   f.push(texto(X0, y, colL, 0.3,
-         par([{ t: "Maiores saídas da semana", sz: 12.5, b: true, cor: C.tinta, fonte: G }])));
+         par([{ t: `Maiores saídas — últimos ${janela}`, sz: 12.5, b: true, cor: C.tinta, fonte: G }])));
   if (s.maiores.length) {
     f.push(tabelaExtrato(yT, s.maiores, nSai, { cor: C.vermelho,
       totalRotulo: "total das saídas", total: s.saidas, nMov: s.nSaidas ?? s.nMovimentos }));
@@ -315,7 +321,7 @@ function slideSemana(r, sub) {
   // notícia, e no total eram indistinguíveis.
   const yE = yT + bloco(s.maiores.length ? nSai : 0) + FOLGA;
   f.push(texto(X0, yE, colL, 0.3,
-         par([{ t: "Maiores entradas da semana", sz: 12.5, b: true, cor: C.tinta, fonte: G }])));
+         par([{ t: `Maiores entradas — últimos ${janela}`, sz: 12.5, b: true, cor: C.tinta, fonte: G }])));
   if ((s.maioresEntradas || []).length) {
     f.push(tabelaExtrato(yE + TIT, s.maioresEntradas, nEnt, { cor: C.verde,
       totalRotulo: "total das entradas", total: s.entradas, nMov: s.nEntradas ?? 0 }));
