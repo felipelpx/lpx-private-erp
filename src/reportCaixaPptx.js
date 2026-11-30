@@ -20,7 +20,11 @@ import { LARGURAS } from "./larguras.js";
 const C = {
   tinta:    "14212B",   // navy dos títulos e dos números que contam
   texto:    "1A1A1A",
-  suave:    "8C8275",   // cinzento quente das legendas
+  // Cinzento quente das legendas. Era 8C8275, que dava 3,5:1 sobre o creme do
+  // cartão e 3,1:1 sobre o cabeçalho das tabelas — abaixo dos 4,5:1 que o texto
+  // pequeno precisa. Este mede 5,2 / 4,8 / 4,6 / 5,6 sobre cartão, zebra,
+  // cabeçalho e branco, e continua a ler-se como secundário ao lado do texto.
+  suave:    "6E675C",
   ouro:     "B3A082",   // o traço por baixo do título
   ouroEsc:  "8C6E43",   // rótulos dos cartões
   reguaTop: "D9CFC0",
@@ -307,143 +311,6 @@ function slideSemana(r, sub, n = 1) {
   return f;
 }
 
-// ═══ SLIDE 2 — o mês, na grelha do Fluxo Futuro ══════════════════════════════
-// As mesmas rubricas e as mesmas secções do slide seguinte, mas de um mês só,
-// com as colunas que interessam a quem decide: o que JÁ ESTÁ FATURADO, o que
-// ainda é PREVISÃO, e o total. Em cima o caixa de hoje, em baixo o caixa com
-// que o mês fecha.
-function slideMes(r, sub, n = 3) {
-  const mm = r.mes;
-  const mz = r.matrizMes;
-  const f = [...moldura(`Fluxo Futuro — ${capitalizar(mm.rotulo)}`, sub, n)];
-
-  if (!mz || !mz.chaves.length) {
-    f.push(texto(X0, 2.4, LARGURA, 0.6,
-           par([{ t: "Sem lançamentos no mês corrente.", sz: 13, cor: C.suave, fonte: K }])));
-    return f;
-  }
-
-  const chave = mz.chaves[0];
-  const larguras = [4.73, 2.4, 2.4, 2.4];       // soma 11,93
-  const linhas = [];
-
-  // ── De onde o mês parte, em duas linhas ────────────────────────────────
-  // O CAIXA DE HOJE é o que está mesmo no banco. Por baixo, o que já está
-  // vencido por pagar — que não aparece nas colunas do mês (vive no balde
-  // das vencidas) e por isso tem de abater aqui, senão o caixa do fim sai
-  // otimista por esse valor. Antes era um número só, e "abre com −9.235 €"
-  // parecia um erro a quem sabe que o banco tem dinheiro lá dentro.
-  linhas.push({ altura: 0.30, celulas: [
-    { t: "Caixa de hoje (no banco)", b: true, sz: 9, cor: C.tinta, fonte: K, fill: "F3F0EA" },
-    { t: "", fill: "F3F0EA" }, { t: "", fill: "F3F0EA" },
-    { t: eur(r.saldoAtual), b: true, sz: 9, align: "r",
-      cor: sinal(r.saldoAtual), fonte: K, fill: "F3F0EA" },
-  ]});
-  if (Math.abs(n2(r.vencido)) > 0.005) {
-    linhas.push({ altura: 0.26, celulas: [
-      { t: "Já vencido por pagar, de meses anteriores", sz: 8.5, cor: C.vermelho, fonte: K },
-      { t: "", sz: 8.5 }, { t: "", sz: 8.5 },
-      { t: eur(-n2(r.vencido)), b: true, sz: 8.5, align: "r", cor: C.vermelho, fonte: K },
-    ]});
-  }
-
-  linhas.push({ altura: 0.28, celulas: [
-    { t: "Despesa", b: true, sz: 9, cor: C.tinta, fonte: K, fill: C.cabTab },
-    { t: "Já faturado (a)", b: true, sz: 9, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
-    { t: "Previsto (b)", b: true, sz: 9, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
-    { t: "Total do mês (a+b)", b: true, sz: 9, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
-  ]});
-
-  const h = 0.235;
-  const fixas = 3 /*caixa, vencido e cabeçalho*/ + 3 /*secções*/ + 2 /*líquido + caixa fim*/;
-  const cabem = Math.max(6, Math.floor((6.50 - 1.62) / h) - fixas);
-  const seccoes = rubricasQueCabem(mz.seccoes, cabem);
-
-  const cel = (t, { align = "r", cor = C.texto, b = false, fill = null, sz = 8.5 } = {}) =>
-    ({ t, align, cor, b, fill, sz, fonte: K });
-  const val = (v, cor) => cel(Math.abs(n2(v)) > 0.005 ? eur(v) : "—",
-                              { cor: Math.abs(n2(v)) > 0.005 ? cor : C.suave });
-
-  let totF = 0, totP = 0;
-
-  seccoes.forEach(sec => {
-    if (!sec.mostra.length && !sec.juntas.length) return;
-    const titulo = sec.tipo === "funding" ? "FUNDING — BANCO" : sec.titulo.toUpperCase();
-    const cor = sec.tipo === "entrada" ? C.verde : sec.tipo === "saida" ? C.vermelho : C.tinta;
-
-    const soma = (lista) => lista.reduce((acc, g) => {
-      const x = repartirPorNatureza(g, chave, sec.assinado);
-      return { faturado: acc.faturado + x.faturado, previsto: acc.previsto + x.previsto };
-    }, { faturado: 0, previsto: 0 });
-    const sSec = soma([...sec.mostra, ...sec.juntas]);
-    // O LÍQUIDO leva o sinal da secção: os custos saem, por isso abatem. A do
-    // funding já vem assinada de dentro (o desembolso soma, a amortização
-    // abate), por isso aqui não se lhe toca. Sem isto, a linha do líquido
-    // somava os custos como se fossem receita e dava sempre positivo.
-    const sgn = sec.tipo === "saida" ? -1 : 1;
-    totF += sgn * sSec.faturado; totP += sgn * sSec.previsto;
-
-    linhas.push({ altura: 0.26, celulas: [
-      cel(titulo, { align: "l", cor, b: true, sz: 9, fill: C.zebra }),
-      { ...val(sSec.faturado, cor), b: true, fill: C.zebra },
-      { ...val(sSec.previsto, cor), b: true, fill: C.zebra },
-      cel(eur(sec.valores[chave]), { cor, b: true, fill: C.zebra }),
-    ]});
-
-    sec.mostra.forEach(g => {
-      const x = repartirPorNatureza(g, chave, sec.assinado);
-      linhas.push({ altura: h, celulas: [
-        cel(g.categoria, { align: "l" }),
-        val(x.faturado, cor), val(x.previsto, cor),
-        cel(eur(g.valores[chave]), { cor, b: true }),
-      ]});
-    });
-
-    if (sec.juntas.length) {
-      const x = soma(sec.juntas);
-      linhas.push({ altura: h, celulas: [
-        cel(`Outras ${sec.juntas.length} rubricas`, { align: "l", cor: C.suave }),
-        val(x.faturado, C.suave), val(x.previsto, C.suave),
-        cel(eur(sec.juntas.reduce((a, g) => a + n2(g.valores[chave]), 0)), { cor: C.suave }),
-      ]});
-    }
-  });
-
-  linhas.push({ altura: 0.27, celulas: [
-    cel("Líquido do mês", { align: "l", cor: C.tinta, b: true, sz: 9, fill: C.cabTab }),
-    cel(eur(totF), { cor: sinal(totF), b: true, fill: C.cabTab }),
-    cel(eur(totP), { cor: sinal(totP), b: true, fill: C.cabTab }),
-    cel(eur(mz.liquido[chave]), { cor: sinal(mz.liquido[chave]), b: true, fill: C.cabTab }),
-  ]});
-  linhas.push({ altura: 0.32, celulas: [
-    cel("Caixa no fim do mês", { align: "l", cor: C.tinta, b: true, sz: 9.5, fill: "F3F0EA" }),
-    cel("", { fill: "F3F0EA" }), cel("", { fill: "F3F0EA" }),
-    cel(eur(mz.caixa?.[chave]), { cor: sinal(mz.caixa?.[chave]), b: true, sz: 9.5, fill: "F3F0EA" }),
-  ]});
-
-  f.push(tabela(X0, 1.62, larguras, linhas));
-
-  const alturaTab = linhas.reduce((a, l) => a + l.altura, 0);
-  const y = Math.min(1.62 + alturaTab + 0.16, 6.46);
-
-  const firme = Math.round(mm.pesoFaturado);
-  f.push(caixa(X0, y, LARGURA, 0.34, { fill: C.cartao, linha: C.cartaoLn, raio: 0.04,
-    paras: par([
-      { t: `${firme}% das saídas do mês já estão faturadas`, sz: 9, b: true, cor: C.tinta, fonte: K },
-      { t: firme >= 70
-          ? "  ·  a margem para adiar é pequena, quase tudo já está contratado."
-          : "  ·  há margem para reprogramar, boa parte ainda é estimativa.",
-        sz: 9, cor: C.suave, fonte: K },
-    ]), opts: { anchor: "ctr", margem: 0.14 } }));
-
-  const juntas = seccoes.reduce((a, x) => a + x.juntas.length, 0);
-  if (juntas > 0) {
-    f.push(texto(X0, y + 0.38, LARGURA, 0.26, par([{
-      t: `${juntas} rubricas mais pequenas foram agrupadas para caberem na página.`,
-      sz: 8, cor: C.suave, fonte: K }])));
-  }
-  return f;
-}
 
 // ═══ SLIDE 3 — a matriz do Fluxo Futuro ═════════════════════════════════════
 // A mesma grelha do ecrã: despesas em linha, meses em coluna, as três secções
@@ -492,8 +359,29 @@ function slideFuturo(r, sub, n = 4) {
   const larguraMes = (LARGURA - larguraRub - larguraTotal) / Math.max(1, nCol);
   const larguras = [larguraRub, ...chaves.map(() => larguraMes), larguraTotal];
 
+  // ── O ponto de partida, em cima e à esquerda ────────────────────────────
+  //
+  // Toda a coluna do "Caixa acumulado" se constrói a partir deste número, e
+  // ele estava só numa nota de rodapé a 9 pt. Quem lê o slide de cima para
+  // baixo via os saldos acumulados antes de saber de onde partiam.
+  //
+  // É o caixa do banco MENOS o que já venceu e ainda não foi pago: esse
+  // dinheiro está na conta mas já tem dono, e contá-lo como disponível era
+  // começar o fluxo com dinheiro a mais.
+  const abertura = n2(m.caixaAbertura);
+  const temVencido = Math.abs(n2(r.vencido)) > 0.005;
+  f.push(caixa(X0, 1.56, 4.30, 0.78, { fill: C.cartao, linha: C.cartaoLn, raio: 0.05,
+    paras: [
+      par([{ t: "SALDO ATUAL EM CAIXA · PONTO DE PARTIDA", sz: 8.5, b: true,
+             cor: C.ouroEsc, fonte: K, esp: 1.0 }]),
+      par([{ t: eur(abertura), sz: 19, b: true, cor: sinal(abertura), fonte: G }]),
+      par([{ t: temVencido
+               ? `${eur(r.saldoAtual)} no banco menos ${eur(r.vencido)} já vencido por pagar`
+               : "saldo lido do extrato", sz: 8, cor: C.suave, fonte: K }]),
+    ], opts: { anchor: "ctr", margem: 0.16 } }));
+
   const h = 0.215;                       // altura de uma linha de rubrica
-  const topo = 1.62, fundo = 6.62;
+  const topo = 2.46, fundo = 6.62;
   const fixas = 1 /*cabeçalho*/ + 3 /*títulos de secção*/ + 2 /*líquido e caixa*/;
   const cabem = Math.max(6, Math.floor((fundo - topo) / h) - fixas - 1);
   const seccoes = rubricasQueCabem(m.seccoes, cabem);
@@ -575,18 +463,9 @@ function slideFuturo(r, sub, n = 4) {
   // Uma linha a fechar: de onde parte o caixa, quando vira, e onde acaba.
   // De onde parte, repartido — como no slide 2, e pela mesma razão: o número
   // sozinho não se explica.
-  const partes = [
-    { t: "Parte do caixa de hoje ", sz: 9, cor: C.suave, fonte: K },
-    { t: eur(r.saldoAtual), sz: 9, b: true, cor: sinal(r.saldoAtual), fonte: K },
-  ];
-  if (Math.abs(n2(r.vencido)) > 0.005) {
-    partes.push({ t: " menos ", sz: 9, cor: C.suave, fonte: K });
-    partes.push({ t: eur(r.vencido), sz: 9, b: true, cor: C.vermelho, fonte: K });
-    partes.push({ t: " já vencido = ", sz: 9, cor: C.suave, fonte: K });
-    partes.push({ t: eur(m.caixaAbertura), sz: 9, b: true,
-                  cor: sinal(m.caixaAbertura), fonte: K });
-  }
-  partes.push({ t: "  ·  ", sz: 9, cor: C.suave, fonte: K });
+  // A conta do ponto de partida está agora no cartão em cima; aqui fica só
+  // o que ela não diz — quando o caixa vira e onde acaba.
+  const partes = [];
   if (fu.primeiroNegativo) {
     partes.push({ t: "caixa negativo a partir de ", sz: 9, cor: C.suave, fonte: K });
     partes.push({ t: `${fu.primeiroNegativo.rotulo} (${eur0(fu.primeiroNegativo.caixa)})`,
@@ -934,7 +813,6 @@ export function gerarReportCaixaPptx(r) {
   const juntar = (fn) => slides.push(fn(r, sub, slides.length + 1));
   juntar(slideSemana);
   juntar(slideFaturas);
-  juntar(slideMes);
   juntar(slideFuturo);
   if (temFracoes) juntar(slideFracoes);
   juntar(slideConclusoes);
