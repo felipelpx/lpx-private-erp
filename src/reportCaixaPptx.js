@@ -135,7 +135,7 @@ const linhaTab = (ts, { zebra = false, forte = false, altura = 0.30 } = {}) => (
 });
 
 // ═══ SLIDE 1 — a semana que passou ══════════════════════════════════════════
-function slideSemana(r, sub) {
+function slideSemana(r, sub, n = 1) {
   const s = r.semana;
   const pp = r.porPagar || { n: 0, total: 0, estados: [], maiores: [] };
   // A janela vem dos dados, não está escrita à mão. Já aconteceu num título
@@ -144,7 +144,7 @@ function slideSemana(r, sub) {
   // haver rótulo, porque ninguém desconfia dele.
   const nd = Math.max(1, Math.round(Number(r.dias) || 7));
   const janela = `${nd} dias`;
-  const f = [...moldura(`Caixa — Últimos ${nd} Dias`, sub, 1)];
+  const f = [...moldura(`Caixa — Últimos ${nd} Dias`, sub, n)];
 
   // Quatro cartões: os dois saldos lado a lado, e a seguir o que os liga.
   //
@@ -223,54 +223,33 @@ function slideSemana(r, sub) {
     y += 0.42;
   }
 
-  // ── Duas colunas: o que saiu, e o que está à espera de sair ─────────────
-  const colL = 5.82, colR = LARGURA - colL - 0.29;
-  const xR = X0 + colL + 0.29;
-
-  f.push(texto(xR, y, colR, 0.3,
-         par([{ t: "Faturas por pagar", sz: 12.5, b: true, cor: C.tinta, fonte: G }])));
+  // ── As duas tabelas, lado a lado ────────────────────────────────────────
+  //
+  // Antes estavam EMPILHADAS na coluna da esquerda, com as faturas por pagar
+  // à direita. Não cabiam: com a faixa do realizado e os dois avisos em
+  // cima, sobravam 1,88 pol para duas tabelas que precisam de 3,72 — e o
+  // report saía com UM movimento em cada lado, de sete que havia.
+  //
+  // Lado a lado custam a altura de uma só, e cada uma fica com a mesma
+  // largura que tinha. As faturas por pagar mudaram-se para slide próprio,
+  // onde aliás se lêem melhor do que numa coluna estreita.
   const yT = y + 0.38;
+  const GOT = 0.29;
+  const colT = (LARGURA - GOT) / 2;                 // 5,82 — a largura de antes
 
-  // ── Esquerda: o extrato da semana, saídas e entradas ────────────────────
-  //
-  // As duas tabelas empilham-se, e as linhas repartem-se pelo espaço que
-  // houver até ao rodapé. A altura do topo varia — a nota das transferências
-  // intra-grupo e o aviso do extrato que não fecha aparecem conforme os
-  // dados — por isso um número fixo de linhas ou deixava buraco ou passava
-  // por cima da régua. Conta-se o espaço e corta-se a tabela mais comprida
-  // até caber, nunca abaixo de uma linha enquanto houver movimentos.
-  // Medidas apertadas de propósito. A faixa do realizado total e o aviso do
-  // extrato que não fecha podem aparecer os dois, e cada um come meia
-  // polegada — com as medidas folgadas de antes, sobrava espaço para UMA
-  // linha por tabela, e uma tabela de "maiores movimentos" com um
-  // movimento não é um quadro, é um título.
+  // Cinco linhas de cada lado, sempre que haja cinco movimentos. É o mínimo
+  // que o Felipe pediu, e não é negociável com o espaço: se não coubessem,
+  // o que se corta é noutro sítio, não aqui.
+  const MINIMO = 5;
+  const CAB = 0.24, LIN = 0.22, TOT = 0.26;
   const FUNDO = 6.78;
-  const CAB = 0.24, LIN = 0.22, TOT = 0.26, TIT = 0.34, FOLGA = 0.18;
-  const bloco = (n) => (n > 0 ? CAB + n * LIN + TOT : 0.40);
+  const cabem = Math.max(MINIMO,
+    Math.floor((FUNDO - (yT + CAB + TOT)) / LIN));
+  const nSai = Math.min(cabem, s.maiores.length);
+  const nEnt = Math.min(cabem, (s.maioresEntradas || []).length);
 
-  let nSai = Math.min(5, s.maiores.length);
-  let nEnt = Math.min(5, (s.maioresEntradas || []).length);
-  const cabe = () => bloco(nSai) + FOLGA + TIT + bloco(nEnt) <= FUNDO - yT;
-  // Encurta sempre a mais comprida, para as duas ficarem equilibradas.
-  while (!cabe() && (nSai > 1 || nEnt > 1)) {
-    if (nSai >= nEnt && nSai > 1) nSai--;
-    else if (nEnt > 1) nEnt--;
-    else break;
-  }
-
-  /** Uma das duas tabelas do extrato. */
-  // Data · Movimento · Categoria · Valor.
-  //
-  // A descrição é o que o banco escreveu ("TRF DE Pagamento"), e por si só
-  // não diz o que aquilo é. A categoria é a classificação da casa, e é ela
-  // que liga o movimento ao plano de contas e ao resto do report — sem ela
-  // o leitor vê o dinheiro a mexer-se e não sabe a que rubrica pertence.
-  //
-  // A largura sai da descrição, que é a mais comprida; o resto é o que
-  // basta. As duas colunas de texto são cortadas à largura real da fonte,
-  // senão a célula parte em duas linhas e escreve por cima da seguinte.
-  const COLS = [0.66, 2.46, 1.42, 1.28];     // = 5,82
-  const tabelaExtrato = (yy, itens, n, { cor, totalRotulo, total, nMov }) => {
+  const tabelaExtrato = (x, yy, itens, n, { cor, totalRotulo, total, nMov }) => {
+    const COLS = [0.66, 2.46, 1.42, 1.28].map(w => w * (colT / 5.82));
     const l = [{ altura: CAB, celulas: [
       { t: "Data", b: true, sz: 8.5, cor: C.tinta, fonte: K, fill: C.cabTab },
       { t: "Movimento", b: true, sz: 8.5, cor: C.tinta, fonte: K, fill: C.cabTab },
@@ -291,101 +270,39 @@ function slideSemana(r, sub) {
         { t: eur(m.valor), sz: 8.5, b: true, cor, fonte: K, align: "r", fill: z },
       ]});
     });
-    // Quando não coube tudo, diz-se. Um rodapé a dizer "4 mov." por baixo
-    // de duas linhas lê-se como erro do report; e o total continua a ser
-    // dos movimentos TODOS, não só dos que estão à vista.
+    // Quando não coube tudo, diz-se. Um rodapé a dizer "7 mov." por baixo de
+    // duas linhas lê-se como erro do report; e o total é sempre de todos.
     const mostradas = Math.min(n, itens.length);
-    const cortou = nMov > mostradas;
     l.push({ altura: TOT, celulas: [
       { t: `${nMov} mov.`, b: true, sz: 8.5, cor: C.tinta, fonte: K },
-      { t: cortou ? `mostram-se ${mostradas}` : "", sz: 8, cor: C.suave, fonte: K },
+      { t: nMov > mostradas ? `mostram-se ${mostradas}` : "", sz: 8, cor: C.suave, fonte: K },
       { t: totalRotulo, sz: 8.5, cor: C.suave, fonte: K, align: "r" },
       { t: eur(total), b: true, sz: 8.5, cor: C.tinta, fonte: K, align: "r" },
     ]});
-    return tabela(X0, yy, COLS, l);
+    return tabela(x, yy, COLS, l);
   };
 
-  f.push(texto(X0, y, colL, 0.3,
+  const yT2 = y + 0.38;
+  const xDir = X0 + colT + GOT;
+
+  f.push(texto(X0, y, colT, 0.3,
          par([{ t: `Maiores saídas — últimos ${janela}`, sz: 12.5, b: true, cor: C.tinta, fonte: G }])));
   if (s.maiores.length) {
-    f.push(tabelaExtrato(yT, s.maiores, nSai, { cor: C.vermelho,
+    f.push(tabelaExtrato(X0, yT2, s.maiores, nSai, { cor: C.vermelho,
       totalRotulo: "total das saídas", total: s.saidas, nMov: s.nSaidas ?? s.nMovimentos }));
   } else {
-    f.push(texto(X0, yT, colL, 0.4,
+    f.push(texto(X0, yT2, colT, 0.4,
            par([{ t: "Sem saídas registadas no período.", sz: 10, cor: C.suave, fonte: K }])));
   }
 
-  // E as entradas por baixo, com a mesma forma. Dar-lhes uma tabela própria
-  // em vez de as somar num número só é o que permite ver DE ONDE veio o
-  // dinheiro: um desembolso do banco e um sinal de venda não são a mesma
-  // notícia, e no total eram indistinguíveis.
-  const yE = yT + bloco(s.maiores.length ? nSai : 0) + FOLGA;
-  f.push(texto(X0, yE, colL, 0.3,
+  f.push(texto(xDir, y, colT, 0.3,
          par([{ t: `Maiores entradas — últimos ${janela}`, sz: 12.5, b: true, cor: C.tinta, fonte: G }])));
   if ((s.maioresEntradas || []).length) {
-    f.push(tabelaExtrato(yE + TIT, s.maioresEntradas, nEnt, { cor: C.verde,
+    f.push(tabelaExtrato(xDir, yT2, s.maioresEntradas, nEnt, { cor: C.verde,
       totalRotulo: "total das entradas", total: s.entradas, nMov: s.nEntradas ?? 0 }));
   } else {
-    f.push(texto(X0, yE + TIT, colL, 0.4,
+    f.push(texto(xDir, yT2, colT, 0.4,
            par([{ t: "Sem entradas registadas no período.", sz: 10, cor: C.suave, fonte: K }])));
-  }
-
-  // Direita: o Contas a Pagar em aberto, por estado e depois as maiores.
-  if (pp.n > 0) {
-    const COR_ESTADO = (e) => /bloquead/i.test(e) ? C.vermelho
-                            : /atrasad/i.test(e) ? "A8762F" : C.texto;
-    const l = [{ altura: 0.26, celulas: [
-      { t: "Estado", b: true, sz: 8.5, cor: C.tinta, fonte: K, fill: C.cabTab },
-      { t: "N.º", b: true, sz: 8.5, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
-      { t: "Valor", b: true, sz: 8.5, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
-    ]}];
-    pp.estados.slice(0, 3).forEach((e, i) => l.push({ altura: 0.24, celulas: [
-      { t: e.estado, sz: 8.5, b: /bloquead|atrasad/i.test(e.estado), cor: COR_ESTADO(e.estado),
-        fonte: K, fill: i % 2 ? C.zebra : null },
-      { t: String(e.n), sz: 8.5, cor: C.suave, fonte: K, align: "r", fill: i % 2 ? C.zebra : null },
-      { t: eur(e.valor), sz: 8.5, b: true, cor: COR_ESTADO(e.estado), fonte: K, align: "r",
-        fill: i % 2 ? C.zebra : null },
-    ]}));
-    l.push({ altura: 0.27, celulas: [
-      { t: "Total por pagar", b: true, sz: 8.5, cor: C.tinta, fonte: K },
-      { t: String(pp.n), b: true, sz: 8.5, cor: C.tinta, fonte: K, align: "r" },
-      { t: eur(pp.total), b: true, sz: 8.5, cor: C.tinta, fonte: K, align: "r" },
-    ]});
-    f.push(tabela(xR, yT, [2.9, 0.7, 2.22], l));
-
-    // As maiores, com fornecedor, descrição e vencimento — é por aqui que se
-    // decide. A descrição vai por baixo do fornecedor, em corpo mais pequeno:
-    // sem ela, duas faturas da Autoridade Tributária no mesmo vencimento são
-    // dois números iguais e a lista não serve para decidir o que se paga.
-    // A linha fica mais alta — 0,31" é o que as duas linhas medem mesmo, com
-    // 8,5 pt em cima e 7,2 pt por baixo; mais do que isso era espaço perdido
-    // e menos uma fatura na lista.
-    const ALT = 0.31;
-    const yM = yT + 0.26 + pp.estados.slice(0, 3).length * 0.24 + 0.27 + 0.12;
-    const quantas = Math.max(0, Math.min(4, Math.floor((6.78 - yM - 0.26) / ALT)));
-    if (quantas > 0) {
-      const l2 = [{ altura: 0.26, celulas: [
-        { t: "Maiores em aberto", b: true, sz: 8.5, cor: C.tinta, fonte: K, fill: C.cabTab },
-        { t: "Vence", b: true, sz: 8.5, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
-        { t: "Valor", b: true, sz: 8.5, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
-      ]}];
-      pp.maiores.slice(0, quantas).forEach((x, i) => l2.push({ altura: ALT, celulas: [
-        { t: (x.bloqueada ? "B· " : x.atrasada ? "!  " : "") + x.fornecedor.slice(0, 29),
-          t2: x.descricao || "(sem descrição)", cor2: x.descricao ? "7E8388" : "A8ADB1",
-          sz: 8.5, cor: C.texto, fonte: K, fill: i % 2 ? C.zebra : null },
-        { t: x.vencimento ? `${x.vencimento.slice(8, 10)}/${x.vencimento.slice(5, 7)}` : "—",
-          sz: 8.5, cor: x.atrasada || x.bloqueada ? C.vermelho : C.suave, fonte: K,
-          align: "r", fill: i % 2 ? C.zebra : null },
-        { t: eur(x.valor), sz: 8.5, b: true, cor: C.vermelho, fonte: K, align: "r",
-          fill: i % 2 ? C.zebra : null },
-      ]}));
-      f.push(tabela(xR, yM, [2.9, 0.7, 2.22], l2));
-      f.push(texto(xR, Math.min(yM + 0.26 + quantas * ALT + 0.04, 6.74), colR, 0.24,
-             par([{ t: "!  atrasada      B·  pagamento bloqueado", sz: 7.5, cor: C.suave, fonte: K }])));
-    }
-  } else {
-    f.push(texto(xR, yT, colR, 0.4,
-           par([{ t: "Nada por pagar no Contas a Pagar.", sz: 10, cor: C.suave, fonte: K }])));
   }
   return f;
 }
@@ -395,10 +312,10 @@ function slideSemana(r, sub) {
 // com as colunas que interessam a quem decide: o que JÁ ESTÁ FATURADO, o que
 // ainda é PREVISÃO, e o total. Em cima o caixa de hoje, em baixo o caixa com
 // que o mês fecha.
-function slideMes(r, sub) {
+function slideMes(r, sub, n = 3) {
   const mm = r.mes;
   const mz = r.matrizMes;
-  const f = [...moldura(`Fluxo Futuro — ${capitalizar(mm.rotulo)}`, sub, 2)];
+  const f = [...moldura(`Fluxo Futuro — ${capitalizar(mm.rotulo)}`, sub, n)];
 
   if (!mz || !mz.chaves.length) {
     f.push(texto(X0, 2.4, LARGURA, 0.6,
@@ -555,7 +472,7 @@ function rubricasQueCabem(seccoes, maximo) {
   });
 }
 
-function slideFuturo(r, sub) {
+function slideFuturo(r, sub, n = 4) {
   const m = r.matriz;
   const fu = r.futuro;
   // O título diz o intervalo em vez de "Próximos N meses": a primeira coluna
@@ -567,7 +484,7 @@ function slideFuturo(r, sub) {
   const ks = m.chaves || [];
   const intervalo = ks.length > 1 ? `${rot(ks[0])} a ${rot(ks[ks.length - 1])}`
                   : ks.length === 1 ? rot(ks[0]) : "sem meses";
-  const f = [...moldura(`Fluxo Futuro — ${intervalo}`, sub, 3)];
+  const f = [...moldura(`Fluxo Futuro — ${intervalo}`, sub, n)];
 
   const chaves = m.chaves;
   const nCol = chaves.length;
@@ -758,6 +675,88 @@ function slideConclusoes(r, sub, n = 4) {
 const capitalizar = (s) => String(s || "").charAt(0).toUpperCase() + String(s || "").slice(1);
 
 /**
+ * As faturas por pagar, em slide próprio.
+ *
+ * Viviam numa coluna de 5,8 pol ao lado do extrato da semana. Saíram de lá
+ * quando as duas tabelas do extrato passaram a precisar da folha inteira —
+ * e ganharam com a mudança: o fornecedor e a descrição deixaram de ser
+ * cortados a 29 caracteres, e cabem 10 faturas em vez de 4.
+ */
+function slideFaturas(r, sub, n) {
+  const pp = r.porPagar || { n: 0, total: 0, estados: [], maiores: [] };
+  const f = [...moldura("Faturas por Pagar", sub, n)];
+
+  if (!pp.n) {
+    f.push(texto(X0, 2.4, LARGURA, 0.6,
+           par([{ t: "Nada por pagar no Contas a Pagar.", sz: 13, cor: C.suave, fonte: K }])));
+    return f;
+  }
+
+  const COR_ESTADO = (e) => /bloquead/i.test(e) ? C.vermelho
+                          : /atrasad/i.test(e) ? "A8762F" : C.texto;
+
+  // Em cima, o resumo por estado — é o que diz se há alguma coisa a arder.
+  const lE = [{ altura: 0.26, celulas: [
+    { t: "Estado", b: true, sz: 9, cor: C.tinta, fonte: K, fill: C.cabTab },
+    { t: "N.º", b: true, sz: 9, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
+    { t: "Valor", b: true, sz: 9, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
+  ]}];
+  pp.estados.slice(0, 5).forEach((e, i) => lE.push({ altura: 0.26, celulas: [
+    { t: e.estado, sz: 9, b: /bloquead|atrasad/i.test(e.estado), cor: COR_ESTADO(e.estado),
+      fonte: K, fill: i % 2 ? C.zebra : null },
+    { t: String(e.n), sz: 9, cor: C.suave, fonte: K, align: "r", fill: i % 2 ? C.zebra : null },
+    { t: eur(e.valor), sz: 9, b: true, cor: COR_ESTADO(e.estado), fonte: K, align: "r",
+      fill: i % 2 ? C.zebra : null },
+  ]}));
+  lE.push({ altura: 0.28, celulas: [
+    { t: "Total por pagar", b: true, sz: 9, cor: C.tinta, fonte: K },
+    { t: String(pp.n), b: true, sz: 9, cor: C.tinta, fonte: K, align: "r" },
+    { t: eur(pp.total), b: true, sz: 9, cor: C.tinta, fonte: K, align: "r" },
+  ]});
+  const largE = [3.60, 0.90, 1.60];
+  f.push(tabela(X0, 1.70, largE, lE));
+
+  // Em baixo, as maiores — é por aqui que se decide o que se paga. A
+  // descrição vai por baixo do fornecedor: sem ela, duas faturas da
+  // Autoridade Tributária no mesmo vencimento são dois números iguais.
+  const yM = 1.70 + 0.26 + pp.estados.slice(0, 5).length * 0.26 + 0.28 + 0.34;
+  const ALT = 0.34;
+  const quantas = Math.max(0, Math.min(10, Math.floor((6.78 - yM - 0.28) / ALT)));
+  if (quantas > 0) {
+    const largM = [5.05, 3.30, 1.38, 2.20];
+    const l2 = [{ altura: 0.28, celulas: [
+      { t: "Fornecedor e descrição", b: true, sz: 9, cor: C.tinta, fonte: K, fill: C.cabTab },
+      { t: "Categoria", b: true, sz: 9, cor: C.tinta, fonte: K, fill: C.cabTab },
+      { t: "Vence", b: true, sz: 9, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
+      { t: "Valor", b: true, sz: 9, cor: C.tinta, fonte: K, align: "r", fill: C.cabTab },
+    ]}];
+    pp.maiores.slice(0, quantas).forEach((x, i) => {
+      const z = i % 2 ? C.zebra : null;
+      const marca = x.bloqueada ? "B· " : x.atrasada ? "!  " : "";
+      l2.push({ altura: ALT, celulas: [
+        { t: encurtar(marca + x.fornecedor, largM[0] - 0.14, 9),
+          t2: encurtar(x.descricao || "(sem descrição)", largM[0] - 0.14, 7.5),
+          cor2: x.descricao ? "7E8388" : "A8ADB1", sz: 9, cor: C.texto, fonte: K, fill: z },
+        { t: encurtar(x.categoria || x.rubrica || "—", largM[1] - 0.14, 9),
+          sz: 9, cor: C.texto, fonte: K, fill: z },
+        { t: x.vencimento ? `${x.vencimento.slice(8, 10)}/${x.vencimento.slice(5, 7)}` : "—",
+          sz: 9, cor: x.atrasada || x.bloqueada ? C.vermelho : C.suave, fonte: K,
+          align: "r", fill: z },
+        { t: eur(x.valor), sz: 9, b: true, cor: C.vermelho, fonte: K, align: "r", fill: z },
+      ]});
+    });
+    f.push(tabela(X0, yM, largM, l2));
+    const yL = Math.min(yM + 0.28 + quantas * ALT + 0.06, 6.74);
+    f.push(texto(X0, yL, LARGURA, 0.24, par([
+      { t: "!  atrasada      B·  pagamento bloqueado", sz: 8, cor: C.suave, fonte: K },
+      ...(pp.n > quantas ? [{ t: `      mostram-se as ${quantas} maiores de ${pp.n}`,
+                              sz: 8, cor: C.suave, fonte: K }] : []),
+    ])));
+  }
+  return f;
+}
+
+/**
  * O estado das frações — o rent roll num slide.
  *
  * Num prédio que se compra arrendado e se vende vazio, a pergunta não é só
@@ -928,13 +927,17 @@ export function gerarReportCaixaPptx(r) {
   // quando elas trazem rent roll — rendas e inquilinos — que hoje é só a
   // Av. da Igreja. Nos outros o report fica exactamente como estava.
   const temFracoes = !!(r.fracoes && r.fracoes.n > 0 && r.fracoes.temRentRoll);
-  const slides = [
-    slideSemana(r, sub),
-    slideMes(r, sub),
-    slideFuturo(r, sub),
-    ...(temFracoes ? [slideFracoes(r, sub, 4)] : []),
-    slideConclusoes(r, sub, temFracoes ? 5 : 4),
-  ];
+  // A numeração do rodapé conta-se à medida, em vez de levar números
+  // escritos à mão: as frações só às vezes aparecem, e já houve dois
+  // slides "04." por causa disso.
+  const slides = [];
+  const juntar = (fn) => slides.push(fn(r, sub, slides.length + 1));
+  juntar(slideSemana);
+  juntar(slideFaturas);
+  juntar(slideMes);
+  juntar(slideFuturo);
+  if (temFracoes) juntar(slideFracoes);
+  juntar(slideConclusoes);
 
   // O nome do ficheiro como a casa o quer: "Report Semanal - Projeto".
   // Com espaços mesmo, que é o que se lê num anexo de email. Só saem os
