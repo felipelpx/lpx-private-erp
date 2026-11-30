@@ -408,15 +408,17 @@ export function conclusoes({ semana = null, mes = null, futuro = null,
     }
   }
 
-  // 6. O resto do projeto
-  if (futuro?.resto?.nMeses > 0) {
-    out.push({
-      grau: "info",
-      titulo: `Depois destes ${futuro.nDetalhe} meses faltam mais ${futuro.resto.nMeses}`,
-      texto: `Nesses, entram ${eur(futuro.resto.entradas)} e saem ${eur(futuro.resto.saidas)}, `
-           + `com o caixa a fechar em ${eur(futuro.projeto.caixaFim)}.`,
-    });
-  }
+  // 6. O resto do projeto — REMOVIDO.
+  //
+  // Havia aqui um ponto de atenção a dizer "Depois destes 7 meses faltam mais
+  // 29 · Nesses, entram X e saem Y, com o caixa a fechar em Z". Não dizia nada
+  // de útil: os 29 meses que faltam são a cauda do fluxo inteiro, com rubricas
+  // que ainda não estão orçamentadas ao mês, por isso aqueles três números não
+  // se podem ler como uma previsão nem comparar com as colunas do slide
+  // anterior. Um ponto de atenção que ninguém consegue accionar é ruído.
+  //
+  // `futuro.resto` e `futuro.projeto` continuam a ser calculados — o rodapé do
+  // fluxo usa o caixa no fim do projeto —, apenas não geram mais este cartão.
 
   return out;
 }
