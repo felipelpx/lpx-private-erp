@@ -353,7 +353,7 @@ function SaldosView({extrato, caixaUnico}) {
 }
 
 // ─── CONTAS A PAGAR ────────────────────────────────────────────────────────────
-export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatura, updateFatura, deleteFatura, EMPRESAS: EMPRESAS_PROP}) {
+export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatura, updateFatura, deleteFatura, EMPRESAS: EMPRESAS_PROP, erroFaturas}) {
   // Um investidor só vê as faturas das empresas que lhe foram atribuídas.
   const EMPRESAS = EMPRESAS_PROP || EMPRESAS_ALL;
   // Uma fatura cuja empresa não corresponda a nenhuma empresa conhecida (ou que
@@ -779,6 +779,20 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
           </div>
         </div>
       )}
+      {/* A leitura falhou: dizê-lo, em vez de deixar o ecrã parecer uma base
+          de dados vazia. O motivo vem do PostgREST e é o que interessa para
+          perceber se é uma permissão, uma coluna que mudou, ou a rede. */}
+      {erroFaturas && (
+        <div style={{background:"#FBEDEB",border:"1px solid #EFCFC9",borderRadius:10,padding:"12px 16px",display:"flex",alignItems:"flex-start",gap:10,fontSize:12,color:"#8E2A20"}}>
+          <span>⚠</span>
+          <span>
+            <strong>Não foi possível ler as faturas.</strong> O ecrã está vazio porque a
+            leitura falhou, não porque não haja faturas — nada se perdeu.
+            <br/><span style={{opacity:0.85,fontFamily:"ui-monospace,monospace"}}>{String(erroFaturas)}</span>
+          </span>
+        </div>
+      )}
+
       {nEscondidas > 0 && (
         <div style={{background:"#FBF6EC",border:"1px solid #E3CE9F",borderRadius:10,padding:"10px 16px",display:"flex",alignItems:"center",gap:10,fontSize:12,color:"#7A5A22"}}>
           <span>ℹ</span>
@@ -1421,7 +1435,7 @@ class TabErrorBoundary extends React.Component {
 
 export default function App() {
   const { user, profile, loading: authLoading, signIn, signOut } = useAuth();
-  const { faturas, loading: faturasLoading, addFatura, addFaturas, updateFatura, deleteFatura } = useFaturas();
+  const { faturas, loading: faturasLoading, erro: erroFaturas, addFatura, addFaturas, updateFatura, deleteFatura } = useFaturas();
   const { pagamentos: pagamentosExtras, loading: pagamentosLoading, addPagamento, updatePagamento, deletePagamento, addPagamentos, apagarPagamentos } = usePagamentosExtras();
   const { contas: supaContas, updateSaldo, upsertConta } = useContas();
   const { counts: movCounts, reload: reloadMovCounts } = useMovimentosCounts();
@@ -1676,7 +1690,7 @@ export default function App() {
           {tab==="fluxo"     && <FluxoFuturo faturas={faturas} faturasLoading={faturasLoading} pagamentosExtras={pagamentosExtras} pagamentosLoading={pagamentosLoading} onAddPagamento={addPagamento} onUpdatePagamento={updatePagamento} onDeletePagamento={deletePagamento} onAddPagamentos={addPagamentos} onApagarPagamentos={apagarPagamentos} onUpdateFatura={updateFatura} onDeleteFatura={deleteFatura} currentUser={currentUser} EMPRESAS={empresasVisiveis} caixaUnico={caixaUnico}/>}
           {tab==="realizado" && <FluxoRealizado currentUser={currentUser} EMPRESAS={empresasVisiveis}/>}
           {tab==="receber"   && <ContasReceber currentUser={currentUser} empresasVisiveis={empresasVisiveis}/>}
-          {tab==="pagar"     && <ContasPagar canEdit={canEdit && !isInvestidor} EMPRESAS={empresasVisiveis} faturas={faturas} setFaturas={handleSetFaturas} addFatura={addFatura} updateFatura={updateFatura} deleteFatura={deleteFatura}/>}
+          {tab==="pagar"     && <ContasPagar canEdit={canEdit && !isInvestidor} EMPRESAS={empresasVisiveis} erroFaturas={erroFaturas} faturas={faturas} setFaturas={handleSetFaturas} addFatura={addFatura} updateFatura={updateFatura} deleteFatura={deleteFatura}/>}
           {tab==="pagamentos"&& <PagamentosView faturas={faturas.filter(f=>empresasVisiveis.some(e=>e.id===f.empresa)||!f.empresa)} pagamentosExtras={pagamentosExtras.filter(p=>empresasVisiveis.some(e=>e.id===p.empresa)||!p.empresa)} faturasTodas={faturas} pagamentosTodos={pagamentosExtras} currentUser={currentUser} profiles={profiles}/>}
           {tab==="iva"       && <IVAView currentUser={currentUser} empresasVisiveis={empresasVisiveis}/>}
           {tab==="questoes"  && <Questoes currentUser={currentUser} questionamentos={questionamentos} loading={questoesLoading} error={questoesErro} updateQuestionamento={updateQuestionamento} deleteQuestionamento={deleteQuestionamento} marcarLida={marcarLida} empresasVisiveis={empresasVisiveis}/>}

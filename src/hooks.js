@@ -190,7 +190,12 @@ export function useMovimentosByConta(contaId) {
 
 // ─── FATURAS ──────────────────────────────────────────────────────────────────
 export function useFaturas() {
-  const { data, loading, aplicar } = useRealtimeTable('faturas',
+  // O `erro` vem para fora de propósito. Sem ele, uma leitura recusada (RLS,
+  // uma coluna que deixou de existir, a rede) ficava indistinguível de "não
+  // há faturas": o ecrã dizia "Nenhuma fatura encontrada" e os três cartões
+  // mostravam 0,00 €, como se a base estivesse vazia. Quem olha não tem como
+  // saber que a pergunta nem chegou a ser respondida.
+  const { data, loading, error, aplicar } = useRealtimeTable('faturas',
     () => supabase.from('faturas').select('*').order('created_at', { ascending: false }))
   const addFatura = async (f) => {
     const { data, error } = await supabase.from('faturas')
@@ -218,7 +223,7 @@ export function useFaturas() {
     if (error) console.error('deleteFatura error:', error);
     return aplicar({ data, error }, { apagado: id })
   };
-  return { faturas: data, loading, addFatura, addFaturas, updateFatura, deleteFatura }
+  return { faturas: data, loading, erro: error, addFatura, addFaturas, updateFatura, deleteFatura }
 }
 
 // ─── PAGAMENTOS EXTRAS ────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@ import { EMPRESAS, agruparPorGrupo } from "./empresas.js";
 import { useRecebiveis, usePagamentosExtras } from "./hooks.js";
 import { soReceita, ehFundingDeBanco } from "./vendas.js";
 import { fmtEUR, fmtEUR0, fmtData, fmtInt, fmtNum, parseNumero } from "./formato.js";
+import { dentroDoIntervalo, temIntervalo, hojeISO, ATALHOS, atalhoAtivo } from "./intervaloDatas.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONTAS A RECEBER
@@ -39,6 +40,11 @@ export default function ContasReceber({ currentUser, empresasVisiveis }) {
   // Obrigatório escolher um projeto — olhar tudo junto não ajuda a decidir
   const [empSel, setEmpSel] = useState(empresas[0]?.id || "");
   const [fStatus, setFStatus] = useState("Todos");
+  // O filtro por data é UM intervalo. Os atalhos lá em baixo só o preenchem —
+  // não há um segundo estado a dizer "está no modo mês", que é como o botão
+  // aceso acabava a discordar das caixas de data.
+  const [intervalo, setIntervalo] = useState({ de: "", ate: "" });
+  const hoje = hojeISO();
   const [form, setForm] = useState(null);       // objeto em edição, ou null
 
   const ids = empresas.map(e => e.id);
@@ -72,8 +78,19 @@ export default function ContasReceber({ currentUser, empresasVisiveis }) {
     .filter(r => ids.includes(r.empresa))
     .filter(r => r.empresa === empSel)
     .filter(r => fStatus === "Todos" || (r.status || "Previsto") === fStatus)
+    .filter(r => dentroDoIntervalo(r.data_prevista, intervalo))
     .sort((a, b) => (a.data_prevista || "9999").localeCompare(b.data_prevista || "9999")),
-    [recebiveis, doFluxo, ids, empSel, fStatus]);
+    [recebiveis, doFluxo, ids, empSel, fStatus, intervalo]);
+
+  // Linhas sem data prevista: num filtro por data não podem entrar, mas também
+  // não podem sumir caladas — quem filtra por dezembro não imagina que deixou
+  // de ver uma linha por ela não ter data nenhuma.
+  const nSemData = useMemo(() => !temIntervalo(intervalo) ? 0 :
+    [...soReceita(recebiveis).map(r => ({ ...r, _origem: "carteira" })), ...soReceita(doFluxo)]
+      .filter(r => ids.includes(r.empresa) && r.empresa === empSel)
+      .filter(r => fStatus === "Todos" || (r.status || "Previsto") === fStatus)
+      .filter(r => !r.data_prevista).length,
+    [recebiveis, doFluxo, ids, empSel, fStatus, intervalo]);
 
   // Quantas linhas ficaram de fora por serem funding, para o ecrã não
   // esconder nada em silêncio.
@@ -200,6 +217,56 @@ export default function ContasReceber({ currentUser, empresasVisiveis }) {
           </button>
         )}
       </div>
+
+      {/* Filtro por data prevista. Os atalhos escrevem nas caixas; as caixas
+          são a verdade. Mexer numa data à mão apaga o atalho aceso sozinho,
+          porque o aceso é derivado do intervalo, não guardado. */}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center",
+                    marginTop: -4 }}>
+        <span style={{ fontSize: 10, color: "#9DA2A6", textTransform: "uppercase",
+                       letterSpacing: "0.08em", fontFamily: "var(--fonte-numero)", marginRight: 2 }}>
+          Data prevista
+        </span>
+        {ATALHOS.map(a => {
+          const aceso = atalhoAtivo(intervalo, hoje) === a.id;
+          return (
+            <button key={a.id}
+              onClick={() => setIntervalo(aceso ? { de: "", ate: "" } : a.intervalo(hoje))}
+              style={{ background: aceso ? "#1F3A52" : "#fff", color: aceso ? "#fff" : "#5C6166",
+                       border: `1px solid ${aceso ? "#1F3A52" : "#D8CCBB"}`, padding: "5px 12px",
+                       borderRadius: 20, fontSize: 11.5, cursor: "pointer" }}>
+              {a.nome}
+            </button>
+          );
+        })}
+        <span style={{ fontSize: 11.5, color: "#9DA2A6" }}>de</span>
+        <input type="date" value={intervalo.de}
+          onChange={e => setIntervalo(i => ({ ...i, de: e.target.value }))}
+          style={{ border: "1px solid #D8CCBB", borderRadius: 8, padding: "5px 8px",
+                   fontSize: 11.5, outline: "none", background: "#fff", color: "#23292D" }} />
+        <span style={{ fontSize: 11.5, color: "#9DA2A6" }}>até</span>
+        <input type="date" value={intervalo.ate}
+          onChange={e => setIntervalo(i => ({ ...i, ate: e.target.value }))}
+          style={{ border: "1px solid #D8CCBB", borderRadius: 8, padding: "5px 8px",
+                   fontSize: 11.5, outline: "none", background: "#fff", color: "#23292D" }} />
+        {temIntervalo(intervalo) && (
+          <button onClick={() => setIntervalo({ de: "", ate: "" })}
+            style={{ background: "none", border: "none", color: "#8C6E43", fontSize: 11.5,
+                     cursor: "pointer", textDecoration: "underline", padding: "5px 4px" }}>
+            limpar
+          </button>
+        )}
+      </div>
+
+      {nSemData > 0 && (
+        <div style={{ background: "#FBF6EC", border: "1px solid #E3CE9F", borderRadius: 10,
+                      padding: "9px 14px", fontSize: 11.5, color: "#7A5A22", lineHeight: 1.6 }}>
+          <strong>{fmtInt(nSemData)}</strong>{" "}
+          {nSemData === 1 ? "linha não tem data prevista" : "linhas não têm data prevista"} e
+          por isso {nSemData === 1 ? "fica" : "ficam"} fora deste intervalo. Limpa o filtro
+          de datas para {nSemData === 1 ? "a ver" : "as ver"}.
+        </div>
+      )}
 
       {/* Tabela */}
       <div style={{ background: "#fff", border: "1px solid #E7DED2", borderRadius: 14, overflow: "hidden" }}>
