@@ -458,10 +458,94 @@ export const CAT_SUB_POR_EMPRESA = {
     ],
     "Transferências": [],
   },
+  // ACRESCENTADO À MÃO (07/12/2026) — Traços e Angulos (soc. Farmacêutica).
+  //
+  // Pedido: "as mesmas categorias da admirable e infinite". As duas não são
+  // iguais, por isso o que está aqui é o que ELAS TÊM EM COMUM: a mesma
+  // estrutura de categorias e as rubricas genéricas.
+  //
+  // Ficaram DE FORA, de propósito, os nomes que são de cada projeto e não um
+  // plano de contas: Black Hawk, Caroline Larson, Palatine Lisboa, Magicbiz,
+  // Rumo Decimal, Parcela Emergente (Admirable); Echanted Fields, Optimist
+  // Lion, Oráculo Sábio, ExisteNumero, Rui Lima Cabral, Vazio Arquitectura
+  // (Infinite). Pô-los aqui enchia a lista da Traços de contrapartes de
+  // outras obras. Se algum deles também fatura à Traços, diz-se e acrescenta-se.
+  //
+  // Pelo mesmo motivo "Outros - Diversos" fica sem sufixo: o SC é de Cinq
+  // Etoiles e o PA de Paço D'Arcos.
+  tracos: {
+    "Sócios": [
+      "Suprimentos",
+    ],
+    "Vendas": [
+      "Vendas",
+    ],
+    "Aquisição_de_Terreno": [
+      "Aquisição Terreno",
+      "IMT",
+      "Imposto Selo",
+      "Notário",
+      "Outros",
+    ],
+    "Licenças_e_Relacionados": [
+      "Advogados - Licenças",
+      "Projetos de Arquitetura e Especialidades",
+      "Taxas e emolumentos",
+    ],
+    "Obras": [
+      "Buffer/Outros",
+      "Demolição e Preparação",
+      "Gastos com Obras",
+      "Seguros",
+      "Taxas (Obras)",
+    ],
+    "Soft_Costs": [
+      "Fiscalização",
+      "CSO",
+      "Marketing e propraganda",
+      "Outros - Comissões Bancárias",
+      "Outros - Diversos",
+      "Seguro de Obra",
+      "Seguros diversos",
+      "Setup Costs",
+      "TOC (Contabilidade)",
+      "Taxa de Gestão",
+    ],
+    "Impostos": [],
+    "Intra-Group (TRF)": [
+      "Intra-Group (TRF)",
+    ],
+    "Cartão_de_Crédito": [
+      "Cartão por Classificar",
+      "Outros - Diversos",
+    ],
+    "Financiamento": [
+      "Inflow - Obra",
+      "Inflow - Terreno",
+      "Outflow - Juros",
+      "Outflow - Taxas e comissões",
+      "Outlow - Repagamento",
+    ],
+    "Outros_Diversos": [
+      "Adiantamentos",
+      "Comercial",
+      "Comissão s/Vendas",
+      "IRC",
+      "IVA",
+      "Não Classificado",
+      "Outros custos de Estruturação",
+      "Projetos de Loteamento",
+      "ROC (Auditoria)",
+      "Registos",
+      "Residencial",
+      "Taxas de estruturação",
+    ],
+    "Transferências": [],
+  },
 };
 
 // ─── Acesso ──────────────────────────────────────────────────────────────────
-// As empresas que ainda não têm plano próprio (a holding, a Fluffy, a Traços)
+// As empresas que ainda não têm plano próprio (a holding, a Fluffy)
 // continuam com a lista geral de src/categorias.js. É por isso que estas
 // funções devolvem null em vez de uma lista vazia: null quer dizer "não tenho
 // plano próprio", e quem chama sabe que há-de usar o de sempre.

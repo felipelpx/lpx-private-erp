@@ -4,6 +4,7 @@ import { categoriasDa, comOValorAtual } from "./categoriasEmpresa.js";
 import { supabase } from "./supabase.js";
 import { EMPRESAS_IMPORT, buildContaId as buildContaIdCfg } from "./empresas.js";
 import { fmtEUR, fmtTamanho } from "./formato.js";
+import { semControlos } from "./escrita.js";
 
 // Constrói o conta_id seguindo a mesma convenção do App.jsx
 function buildContaId(empresaId, bancoNome) {
@@ -168,7 +169,7 @@ function parseRevolutPDF(lines) {
     const upper = fullText.toUpperCase();
     if (/\bMOA\b|\bMOR\b|RECEBI|ADICIONAD|ENTRADA|CRÉDIT/.test(upper)) valor = +valorAbs;
     else if (/\bMOS\b|\bFEE\b|\bATM\b|\bCAR\b|TAXA|SAÍDA|DÉBIT|PARA /.test(upper)) valor = -valorAbs;
-    const desc = fullText.replace(moneyRe, " ").replace(/\s+/g, " ").trim().substring(0, 200);
+    const desc = semControlos(fullText).replace(moneyRe, " ").replace(/\s+/g, " ").trim().substring(0, 200);
     rows.push([current.dataISO, desc, valor, saldo]);
   };
 
@@ -285,7 +286,10 @@ function parseMovimentos(rows) {
     const data = normalizeDate(dataCol >= 0 ? row[dataCol] : null);
     if (!data || data < '2015-01-01' || data > '2035-12-31') continue;
 
-    const desc = descCol >= 0 ? (row[descCol]||'').toString().trim() : '';
+    // `semControlos` aqui e não só na gravação: assim a pré-visualização, a
+    // chave de duplicados e o que vai para a base são o mesmo texto. Um NUL
+    // escondido já deitou abaixo um extrato inteiro (22P05).
+    const desc = descCol >= 0 ? semControlos(row[descCol]||'').trim() : '';
     if (!desc || ['descrição','descrição','historial','nan','null','undefined'].includes(desc.toLowerCase())) continue;
 
     let valor = null;
@@ -309,7 +313,7 @@ function parseMovimentos(rows) {
     if (valor == null) continue;
 
     const saldo = saldoCol >= 0 ? (safeFloat(row[saldoCol]) ?? 0) : 0;
-    const obs   = obsCol   >= 0 && row[obsCol] ? row[obsCol].toString().trim() : '';
+    const obs   = obsCol   >= 0 && row[obsCol] ? semControlos(row[obsCol]).trim() : '';
 
     movimentos.push({
       data,

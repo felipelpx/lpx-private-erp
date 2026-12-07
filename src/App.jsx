@@ -12,7 +12,7 @@ import PagamentosView from "./PagamentosView.jsx";
 import { CATEGORIAS_FATURA } from "./categorias.js";
 import RateioFatura from "./RateioFatura.jsx";
 import { conferirRateio, rateioParaGravar, temRateio, partesDaFatura } from "./rateio.js";
-import { escreverTolerante } from "./escrita.js";
+import { escreverTolerante, semCaracteresInvalidos } from "./escrita.js";
 import { categoriasDeFatura } from "./rubricas.js";
 import { usaSubcategoria, subcategoriasDa, comOValorAtual } from "./categoriasEmpresa.js";
 import { EMPRESAS as EMPRESAS_ALL, BANCO_COLORS as BANCO_COLORS_CFG, GRUPOS, GRUPOS_INFO } from "./empresas.js";
@@ -1254,7 +1254,12 @@ function ImportarView({faturas, setFaturas, caixaUnico, setCaixaUnico, setTab, a
         .filter(({ m }) => !existingKeys.has(`${m.data}_${m.movimento}_${m.valor}_${m.saldo}`));
       skippedCount = movimentos.length - filtered.length;
 
-      const toInsert = filtered.map(({ m, idx }) => ({
+      // `semCaracteresInvalidos` é a última rede: o leitor do extrato já limpa
+      // o texto, mas uma categoria escolhida à mão ou um nome de banco com
+      // lixo lá dentro chegariam aqui por outro caminho. Sem isto, um único
+      // caracter de controlo faz o Postgres recusar o lote inteiro [22P05] e
+      // o ecrã diz "0 movimentos inseridos" sem dizer qual é a linha.
+      const toInsert = filtered.map(({ m, idx }) => semCaracteresInvalidos({
           conta_id: contaIdToUpdate,
           empresa_id: empresa,
           banco,

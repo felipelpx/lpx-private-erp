@@ -9,9 +9,12 @@ let mau = 0;
 const ok = (c, m) => { console.log((c ? "  ✓ " : "  ✗ ") + m); if (!c) mau++; };
 
 console.log("Cada projeto tem o seu plano:");
-["favcloset","simplify","enchanted","blessed","pearl","genero","adseq","infinite"].forEach(e =>
+// A `tracos` passou para esta lista em 07/12/2026: o Felipe pediu-lhe as
+// categorias da Admirable e da Infinite, e com isso deixou de usar a lista
+// geral. Ficam só a holding e a Fluffy sem plano próprio.
+["favcloset","simplify","enchanted","blessed","pearl","genero","adseq","infinite","tracos"].forEach(e =>
   ok(temPlanoProprio(e), `${e} tem plano próprio`));
-["lpx","fluffy","tracos"].forEach(e =>
+["lpx","fluffy"].forEach(e =>
   ok(!temPlanoProprio(e) && categoriasDa(e) === null, `${e} fica com a lista geral`));
 
 console.log("\nLPX: lista plana, sem subcategoria");

@@ -70,6 +70,43 @@ export function datasVaziasANull(o) {
   return saida;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// CARACTERES QUE O POSTGRES NÃO ACEITA
+//
+// Um extrato do BCP trazia um byte NUL no meio de uma descrição. O PostgREST
+// serializa-o em JSON como \u0000, e o Postgres recusa a escrita INTEIRA com
+// «unsupported Unicode escape sequence · \u0000 cannot be converted to text
+// [22P05]». O que se via era "Erro a guardar · 0 movimentos inseridos": um
+// caracter invisível numa linha deitava abaixo o extrato todo.
+//
+// O NUL não é o único: os outros caracteres de controlo (os que sobram do
+// ficheiro quando o banco exporta de um sistema antigo) passam na base mas
+// aparecem como lixo na tabela. Tiram-se todos, menos a tabulação e as
+// mudanças de linha, que são espaço a sério.
+//
+// Isto é limpeza do VALOR, ao contrário do `datasVaziasANull`, que vai pelo
+// nome da coluna. Por isso aplica-se a qualquer string, aninhada ou não.
+const CONTROLO = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
+/** Tira os caracteres de controlo de uma string. */
+export const semControlos = (s) => String(s).replace(CONTROLO, "");
+
+/**
+ * Limpa os caracteres de controlo de todos os textos de um objeto.
+ * Percorre o que está aninhado, porque uma coluna jsonb também leva com o
+ * mesmo 22P05. Datas, números, null e booleanos passam intactos.
+ */
+export function semCaracteresInvalidos(v) {
+  if (typeof v === "string") return semControlos(v);
+  if (Array.isArray(v)) return v.map(semCaracteresInvalidos);
+  if (v && typeof v === "object" && !(v instanceof Date)) {
+    const saida = {};
+    for (const [k, x] of Object.entries(v)) saida[k] = semCaracteresInvalidos(x);
+    return saida;
+  }
+  return v;
+}
+
 /**
  * Executa a escrita, tirando as colunas que a base diz não ter.
  *
@@ -86,7 +123,7 @@ export async function escreverTolerante(executar, payload, maxTentativas = 8) {
   // As datas em branco viram null ANTES da primeira tentativa: de outro
   // modo a base recusa a escrita toda e nem se chega a saber que colunas
   // faltavam.
-  const corpo = datasVaziasANull(payload);
+  const corpo = semCaracteresInvalidos(datasVaziasANull(payload));
 
   for (let i = 0; i <= maxTentativas; i++) {
     if (Object.keys(corpo).length === 0) {
