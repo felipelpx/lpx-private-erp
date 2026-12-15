@@ -45,6 +45,14 @@ function q(tabela) {
     then: (f) => Promise.resolve(executar()).then(f),
   };
   function executar() {
+    // \`faturas_lista\` é uma VISTA de \`faturas\` sem a coluna anexo_b64 (ver
+    // faturas-rapidas.sql). O stub tem de a tratar como tal, senão ler da
+    // vista devolvia uma tabela vazia e o teste media o nada.
+    if (tabela === "faturas_lista") {
+      const linhas = (TABELAS.faturas || []).map(({ anexo_b64, ...resto }) => resto);
+      if (modo === null) return resposta(linhas);
+      throw new Error("não se escreve numa vista: " + modo);
+    }
     const t = TABELAS[tabela] || (TABELAS[tabela] = []);
     if (modo === "insert" || modo === "upsert") {
       const novas = corpo.map((x, i) => ({ ...x, id: x.id || tabela + "-" + (t.length + i + 1) }));

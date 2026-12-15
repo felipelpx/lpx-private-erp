@@ -5,7 +5,7 @@ import ImportarFatura from "./ImportarFatura.jsx";
 import FluxoRealizado from "./FluxoRealizado.jsx";
 import FluxoFuturo from "./FluxoFuturo.jsx";
 import ExtratosView from "./ExtratosView.jsx";
-import { useAuth, useContas, useFaturas, usePagamentosExtras, useOrcamento, useMovimentosCounts, useProfiles, useQuestionamentos } from "./hooks.js";
+import { useAuth, useContas, useFaturas, usePagamentosExtras, useOrcamento, useMovimentosCounts, useProfiles, useQuestionamentos, lerAnexo } from "./hooks.js";
 import { supabase } from "./supabase.js";
 import ComercialView from "./ComercialView.jsx";
 import PagamentosView from "./PagamentosView.jsx";
@@ -895,9 +895,9 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
                     <td style={{padding:"11px 14px",maxWidth:100}}><CelulaObs texto={f.obs} /></td>
                     <td style={{padding:"11px 14px"}}>
                       <div style={{display:"flex",gap:4}}>
-                        {f.anexo_b64&&<button onClick={()=>setViewAnexo(f)} title="Ver fatura" style={{background:"#EDF1F5",border:"none",color:"#2C4A63",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer"}}>📎</button>}
+                        {f.anexo_nome&&<button onClick={async()=>setViewAnexo({...f, anexo_b64: await lerAnexo(f.id)})} title="Ver fatura" style={{background:"#EDF1F5",border:"none",color:"#2C4A63",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer"}}>📎</button>}
                         {canEdit&&!rejeitada&&!faturaPaga(f)&&<button onClick={()=>marcarPaga(f)} title="Marcar como paga" style={{background:"#EFF5F1",border:"1px solid #C9E3D5",color:"#1F7A54",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer",fontWeight:700}}>✓€</button>}
-                        {canEdit&&<button onClick={()=>{setForm({...f,valor:String(f.valor),anexo_nome:f.anexo_nome||"",anexo_b64:f.anexo_b64||""});setEditId(f.id);setShowForm(true);}} style={{background:"#EDF1F5",border:"none",color:"#2C4A63",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer"}}>✎</button>}
+                        {canEdit&&<button onClick={async()=>{setForm({...f,valor:String(f.valor),anexo_nome:f.anexo_nome||"",anexo_b64:f.anexo_nome?await lerAnexo(f.id):""});setEditId(f.id);setShowForm(true);}} style={{background:"#EDF1F5",border:"none",color:"#2C4A63",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer"}}>✎</button>}
                         {canEdit&&<button onClick={async ()=>{
                           if (!window.confirm(`Eliminar fatura "${f.fatura || f.id}" (${f.fornecedor || ''})?\nEsta acção não pode ser desfeita.`)) return;
                           const res = await deleteFatura?.(f.id);

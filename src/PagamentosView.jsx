@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
-import { useMapasPagamento, useMapaItens } from "./hooks.js";
+import { useMapasPagamento, useMapaItens, lerAnexo } from "./hooks.js";
 import { supabase } from "./supabase.js";
 import { fmtEUR, fmtDataHora } from "./formato.js";
 import { statusFatura, faturaPaga } from "./status.js";
@@ -436,7 +436,7 @@ function NovoMapa({ faturas, currentUser, onCancel, onCreated }) {
                     <td style={{ padding: "8px 12px", textAlign: "center" }}
                         onClick={e => { e.stopPropagation(); setPreviewItem({ item: c, src: c._fatura }); }}>
                       {(() => {
-                        const temAnexo = !!(c._fatura?.anexo_b64 && c._fatura?.anexo_nome);
+                        const temAnexo = !!c._fatura?.anexo_nome;   // o nome vem na listagem; os bytes só ao abrir
                         return (
                           <button title={temAnexo ? `Ver anexo (${c._fatura.anexo_nome})` : "Ver detalhes da fatura"}
                             style={{ background: temAnexo ? "#E0E9F0" : "#F7F2EA", color: temAnexo ? "#2C4A63" : "#7E8388",
@@ -482,11 +482,27 @@ function NovoMapa({ faturas, currentUser, onCancel, onCreated }) {
 // mapa e também a montagem de um mapa novo: quem está a escolher o que pagar
 // precisa de ver o que está a escolher, não só o número da fatura.
 function PreviewFatura({ previewItem, onFechar }) {
+  // A listagem já não traz os bytes do anexo (ver useFaturas) — traz o nome.
+  // Quando alguém abre esta janela é que se vai buscar o ficheiro, uma fatura
+  // de cada vez. O `hooks` chama-se aqui dentro e não no sítio que abre a
+  // janela para os dois botões que levam aqui não terem de o fazer cada um à
+  // sua maneira.
+  const [buscado, setBuscado] = useState("");
+  const idFatura = previewItem?.src?.id;
+  const jaTem = !!previewItem?.src?.anexo_b64;
+  const temNome = !!previewItem?.src?.anexo_nome;
+  useEffect(() => {
+    let vivo = true;
+    setBuscado("");
+    if (idFatura && temNome && !jaTem) lerAnexo(idFatura).then(v => { if (vivo) setBuscado(v); });
+    return () => { vivo = false; };
+  }, [idFatura, temNome, jaTem]);
+
   if (!previewItem) return null;
         const src = previewItem.src;
         const it = previewItem.item;
         const nome = src?.anexo_nome || "";
-        const b64 = src?.anexo_b64 || "";
+        const b64 = src?.anexo_b64 || buscado || "";
         const obs = src?.obs || src?.observacoes || "";
         const isPdf = /\.pdf$/i.test(nome) || /^data:application\/pdf/i.test(b64);
         const isImg = /\.(png|jpe?g|gif|webp|bmp)$/i.test(nome) || /^data:image\//i.test(b64);
@@ -1171,7 +1187,7 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
                               : it.tipo_origem === "pagamento_extra" ? pagamentosById[idKey]
                               : null;
                     const obs = descricaoDoItem(it, src);
-                    const temAnexo = !!(src?.anexo_b64 && src?.anexo_nome);
+                    const temAnexo = !!src?.anexo_nome;   // idem
                     const itemSelecionado = selectedItens && selectedItens.has(it.id);
                     rows.push(
                       <tr key={it.id} style={{ borderBottom: "1px solid #F7F2EA", background: podeSel && !itemSelecionado ? "#FBF7F1" : "#fff", opacity: podeSel && !itemSelecionado ? 0.55 : 1 }}>

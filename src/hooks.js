@@ -195,8 +195,20 @@ export function useFaturas() {
   // há faturas": o ecrã dizia "Nenhuma fatura encontrada" e os três cartões
   // mostravam 0,00 €, como se a base estivesse vazia. Quem olha não tem como
   // saber que a pergunta nem chegou a ser respondida.
+  // Lê de `faturas_lista`, não de `faturas`. A vista é igual à tabela menos a
+  // coluna `anexo_b64`, onde moram os PDFs em base64. Com `from('faturas')` o
+  // ecrã descarregava TODOS os anexos de TODAS as faturas só para desenhar uma
+  // tabela que não os mostra — 1.256 ms de servidor com 2.000 faturas, contra
+  // 5 ms pela vista, e era isso que rebentava o limite de tempo do Supabase.
+  //
+  // A vista é gerada a partir das colunas que a base tem mesmo (ver
+  // faturas-rapidas.sql); por isso aqui continua a ser `select('*')` e não uma
+  // lista de colunas à mão, que partiria na primeira migração por correr.
+  //
+  // As escritas continuam a ir à TABELA, e o realtime também escuta a tabela —
+  // é o primeiro argumento do useRealtimeTable, que fica `faturas`.
   const { data, loading, error, aplicar } = useRealtimeTable('faturas',
-    () => supabase.from('faturas').select('*').order('created_at', { ascending: false }))
+    () => supabase.from('faturas_lista').select('*').order('created_at', { ascending: false }))
   const addFatura = async (f) => {
     const { data, error } = await supabase.from('faturas')
       .insert([datasVaziasANull(f)]).select()
@@ -223,7 +235,27 @@ export function useFaturas() {
     if (error) console.error('deleteFatura error:', error);
     return aplicar({ data, error }, { apagado: id })
   };
-  return { faturas: data, loading, erro: error, addFatura, addFaturas, updateFatura, deleteFatura }
+  return { faturas: data, loading, erro: error, addFatura, addFaturas, updateFatura, deleteFatura,
+           lerAnexo }
+}
+
+/**
+ * O anexo de UMA fatura, lido no momento em que alguém o quer ver.
+ *
+ * A listagem já não traz `anexo_b64` (ver useFaturas), por isso quem precisa
+ * dos bytes — ver o anexo, descarregá-lo, abrir a fatura para editar — pede-os
+ * aqui. São 3 ms por fatura, contra mais de um segundo para trazer todos de
+ * cada vez que se abre o ecrã.
+ *
+ * Devolve "" quando a fatura não tem anexo ou a leitura falha: quem chama usa
+ * `anexo_nome` para saber se há anexo, e esse vem na listagem.
+ */
+export async function lerAnexo(id) {
+  if (!id) return ''
+  const { data, error } = await supabase
+    .from('faturas').select('anexo_b64').eq('id', id).maybeSingle()
+  if (error) { console.error('lerAnexo:', error.message); return '' }
+  return data?.anexo_b64 || ''
 }
 
 // ─── PAGAMENTOS EXTRAS ────────────────────────────────────────────────────────
