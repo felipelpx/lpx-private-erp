@@ -21,8 +21,15 @@
 import { arred2, dataLimite, trimestreDe, anoDe, hojeISO } from "./iva.js";
 import { linhaDoFluxoHDG } from "./rubricasHDG.js";
 
-// Os projetos com obra. Os outros não têm plano nenhum e o ecrã não os mostra.
-export const EMPRESAS_COM_OBRA = ["favcloset", "simplify", "genero", "adseq", "infinite"];
+// Os projetos com obra. Os outros não têm plano nenhum e o ecrã não os mostra
+// — é esta lista que faz aparecer (ou não) o botão «Plano de obra» no Fluxo
+// Futuro, por via do `temObra` logo aqui em baixo.
+//
+// A `tracos` entrou em 16/12/2026. O motor trata-a como as outras duas HDG:
+// é do grupo HDG, tal como a adseq e a infinite, por isso as linhas que gera
+// (obra, fiscalização, CSO, funding, IVA...) caem nas rubricas do mapeamento
+// HDG — todas elas existentes no plano de contas que a Traços recebeu.
+export const EMPRESAS_COM_OBRA = ["favcloset", "simplify", "genero", "adseq", "infinite", "tracos"];
 
 export const temObra = (empresaId) => EMPRESAS_COM_OBRA.includes(empresaId);
 
