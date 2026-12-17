@@ -20,7 +20,7 @@ export const buildContaId = (empresaId, banco) =>
 
 // Definição compacta: para cada empresa, o id, o nome e a lista de bancos.
 const DEF = [
-  { id: "favcloset", nome: "Favorite Closet",    projeto: "Amadeu 07",           grupo: "LPX", bancos: ["BCP", "RED"] },
+  { id: "favcloset", nome: "Favorite Closet",    projeto: "Amadeu 07",           grupo: "LPX", bancos: ["BCP", "RED", "BPI"] },
   { id: "simplify",  nome: "Simplify Rubric",    projeto: "Alto dos 7 Moinhos",  grupo: "LPX", bancos: ["BCP", "RED", "BM"] },
   { id: "enchanted", nome: "Enchanted Vortex",   projeto: "Developer A07",       grupo: "LPX", bancos: ["BCP"] },
   { id: "blessed",   nome: "BlessedLegion",      projeto: "Developer 7M",        grupo: "LPX", bancos: ["BCP", "Revolut"] },
@@ -35,7 +35,7 @@ const DEF = [
   { id: "meridiano", nome: "Meridiano Radioso",  projeto: "Holding Av Igreja",   grupo: "LPX", bancos: ["BCP"] },
   { id: "spiral",    nome: "Spiral Treasure",    projeto: "SPV Av Igreja",       grupo: "LPX", bancos: ["BCP"] },
   { id: "offtopic",  nome: "Off Topic, Lda",     projeto: "",                    grupo: "LPX", bancos: ["BCP"] },
-  { id: "lpx",       nome: "LPX Private",        projeto: "Holding",             grupo: "LPX", bancos: ["BCP", "Revolut", "CGD"] },
+  { id: "lpx",       nome: "LPX Private",        projeto: "Holding",             grupo: "LPX", bancos: ["BCP", "Revolut", "CGD", "BPI"] },
 ];
 
 // ─── GRUPOS ──────────────────────────────────────────────────────────────────

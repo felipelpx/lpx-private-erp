@@ -107,7 +107,11 @@ const bancos = (id) => EMPRESAS.find(e => e.id === id)?.contas.map(c => c.banco)
 ok(bancos("simplify").includes("BM"), "Simplify tem a conta BM (Big Mouse)");
 ok(bancos("genero").includes("LPX"), "Genero Prudente tem a conta LPX");
 ok(bancos("pearl").includes("Revolut"), "Pearl tem Revolut");
-ok(bancos("favcloset").join(",") === "BCP,RED", "Favorite Closet continua com BCP e RED");
+// O BPI entrou em 17/12/2026, na Favorite Closet e na LPX Private. A lista
+// continua a ser exacta de propósito: é ela que apanha um banco perdido ou
+// acrescentado sem se querer.
+ok(bancos("favcloset").join(",") === "BCP,RED,BPI", "Favorite Closet: BCP, RED e BPI");
+ok(bancos("lpx").join(",") === "BCP,Revolut,CGD,BPI", "LPX Private: BCP, Revolut, CGD e BPI");
 
 console.log(mau === 0 ? "\n✅ Categorias por empresa OK" : `\n❌ ${mau} falha(s)`);
 process.exit(mau ? 1 : 0);
