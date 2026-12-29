@@ -87,8 +87,17 @@ console.log("\nO clipe decide-se pelo NOME do anexo, que vem na listagem:");
 
 console.log("\nQuem precisa mesmo dos bytes, pede-os:");
 {
-  ok(/setViewAnexo\(\{\.\.\.f, anexo_b64: await lerAnexo\(f\.id\)\}\)/.test(app),
-     "ver o anexo vai buscá-lo ao clicar");
+  // Isto prendia a expressão exacta de quando o anexo só podia vir da coluna
+  // antiga. Agora pode vir do balde, e o que interessa continua a ser o mesmo:
+  // nada é trazido enquanto ninguém clicar, e o base64 só se vai buscar quando
+  // é mesmo lá que o ficheiro está.
+  {
+    const clique = (app.match(/onClick=\{async\s*\(\)\s*=>\s*\{[\s\S]{0,420}?setViewAnexo\([\s\S]{0,200}?\}\}/) || [""])[0];
+    ok(/await lerAnexo\(f\.id\)/.test(clique) && /fonteDoAnexo/.test(clique),
+       "ver o anexo vai buscá-lo ao clicar");
+    ok(/anexo_caminho\s*\?/.test(clique),
+       "e só pede o base64 às faturas que ainda não foram migradas");
+  }
   // Esta é a que faria perder dados: abrir para editar e gravar sem o anexo
   // apagava o ficheiro da fatura.
   ok(/anexo_b64:f\.anexo_nome\?await lerAnexo\(f\.id\):""/.test(app),

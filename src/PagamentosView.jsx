@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { origemDoAnexo, fonteDoAnexo, ehPdf, ehImagem } from "./anexos.js";
 import { useMapasPagamento, useMapaItens, lerAnexo,
          useItensEmMapa, usePrevisoesBaixas, useDespesasRecorrentes } from "./hooks.js";
 import { supabase } from "./supabase.js";
@@ -491,25 +492,39 @@ function PreviewFatura({ previewItem, onFechar }) {
   // de cada vez. O `hooks` chama-se aqui dentro e não no sítio que abre a
   // janela para os dois botões que levam aqui não terem de o fazer cada um à
   // sua maneira.
-  const [buscado, setBuscado] = useState("");
+  // Agora há dois sítios de onde o anexo pode vir — o balde ou a coluna antiga
+  // — e `fonteDoAnexo` é quem decide, uma vez só, para todos os ecrãs. Aqui
+  // pede-se a fonte e mostra-se; este ecrã não sabe nem precisa de saber de
+  // onde ela veio.
+  const [fonte, setFonte] = useState("");
   const idFatura = previewItem?.src?.id;
+  const caminho = previewItem?.src?.anexo_caminho || "";
   const jaTem = !!previewItem?.src?.anexo_b64;
   const temNome = !!previewItem?.src?.anexo_nome;
   useEffect(() => {
     let vivo = true;
-    setBuscado("");
-    if (idFatura && temNome && !jaTem) lerAnexo(idFatura).then(v => { if (vivo) setBuscado(v); });
+    setFonte("");
+    const src = previewItem?.src;
+    if (!src || origemDoAnexo(src).tipo === "nenhum") {
+      // A listagem não traz os bytes: uma fatura com nome mas sem caminho tem
+      // o anexo à moda antiga e é preciso ir buscá-lo.
+      if (idFatura && temNome) lerAnexo(idFatura).then(b64 => {
+        if (vivo) fonteDoAnexo(supabase, { ...src, anexo_b64: b64 }).then(f => { if (vivo) setFonte(f); });
+      });
+    } else {
+      fonteDoAnexo(supabase, src).then(f => { if (vivo) setFonte(f); });
+    }
     return () => { vivo = false; };
-  }, [idFatura, temNome, jaTem]);
+  }, [idFatura, temNome, jaTem, caminho]);
 
   if (!previewItem) return null;
         const src = previewItem.src;
         const it = previewItem.item;
         const nome = src?.anexo_nome || "";
-        const b64 = src?.anexo_b64 || buscado || "";
+        const b64 = fonte;
         const obs = src?.obs || src?.observacoes || "";
-        const isPdf = /\.pdf$/i.test(nome) || /^data:application\/pdf/i.test(b64);
-        const isImg = /\.(png|jpe?g|gif|webp|bmp)$/i.test(nome) || /^data:image\//i.test(b64);
+        const isPdf = ehPdf(nome, b64);
+        const isImg = ehImagem(nome, b64);
         return (
           <div onClick={() => onFechar()}
             style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>

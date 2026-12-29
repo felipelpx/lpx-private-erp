@@ -6,6 +6,8 @@ import { EMPRESAS_SIMPLE } from "./empresas.js";
 import { fmtEUR, fmtTamanho } from "./formato.js";
 import { MODELO_IA } from "./ia.js";
 import { TAXAS_IVA, decomporPorTaxa } from "./iva.js";
+import { guardarAnexo, ehPdf } from "./anexos.js";
+import { supabase } from "./supabase.js";
 
 // Lista de empresas — ver src/empresas.js
 const EMPRESAS_LIST = EMPRESAS_SIMPLE;
@@ -313,8 +315,10 @@ export default function ImportarFatura({ onSave }) {
 
   // Calcula a lista de parcelas a inserir, dado o estado actual.
   // Retorna array de objectos prontos para inserir.
-  const buildFaturas = () => {
-    const baseId = "fat_" + Date.now();
+  const buildFaturas = (baseId = "fat_" + Date.now(), anexo = null) => {
+    // O anexo entra já resolvido (nome + caminho no balde). Antes ia aqui o
+    // ficheiro inteiro em base64, dentro da linha.
+    const doAnexo = anexo || { anexo_nome: file?.name || "", anexo_caminho: "" };
     const venc0 = dataVenc || dataFatura || new Date().toISOString().slice(0,10);
 
     if (!parcelado || parcelasArr.length < 2) {
@@ -330,8 +334,8 @@ export default function ImportarFatura({ onSave }) {
         valor_iva: parseFloat(valorIva) || 0,
         valor_total: parseFloat(valorTotal) || 0,
         descricao_servico: descServico, notas,
-        anexo_nome: file?.name || "",
-        anexo_b64: fileDataURL || "",
+        anexo_nome: doAnexo.anexo_nome,
+        anexo_caminho: doAnexo.anexo_caminho || null,
       }];
     }
 
@@ -358,8 +362,10 @@ export default function ImportarFatura({ onSave }) {
         ? `${descServico} — Parcela ${i+1}/${n}${p.obs ? ` · ${p.obs}` : ""}`
         : `Parcela ${i+1}/${n}${p.obs ? ` · ${p.obs}` : ""}`,
       notas: p.obs || notas,
-      anexo_nome: i === 0 ? (file?.name || "") : "",
-      anexo_b64:  i === 0 ? (fileDataURL || "") : "",
+      // Numa fatura parcelada o documento é UM só: o anexo fica na primeira
+      // parcela, como o valor base e o IVA.
+      anexo_nome: i === 0 ? doAnexo.anexo_nome : "",
+      anexo_caminho: i === 0 ? (doAnexo.anexo_caminho || null) : null,
     }));
   };
 
@@ -379,7 +385,19 @@ export default function ImportarFatura({ onSave }) {
     setErro("");
     setSaving(true);
     try {
-      const arr = buildFaturas();
+      // ── O ficheiro vai para o balde antes das linhas ───────────────────
+      // Com o id decidido aqui, o caminho já entra na linha e grava-se uma
+      // vez só. Se o envio falhar, para-se: uma fatura importada com
+      // `anexo_nome` e ficheiro nenhum é pior que uma importação falhada,
+      // porque parece completa.
+      const baseId = "fat_" + Date.now();
+      let anexo = null;
+      if (file) {
+        const env = await guardarAnexo({ cliente: supabase, tabela: "faturas", id: baseId, ficheiro: file });
+        if (!env.ok) { setErro("Não foi possível guardar o ficheiro da fatura: " + env.erro); setSaving(false); return; }
+        anexo = { anexo_nome: env.anexo_nome, anexo_caminho: env.anexo_caminho };
+      }
+      const arr = buildFaturas(baseId, anexo);
       const result = await onSave?.(arr);
       setSaveResult(result || { ok: true, inserted: arr.length, error: "" });
       setStep(2);
@@ -834,7 +852,7 @@ export default function ImportarFatura({ onSave }) {
         {fileDataURL && (
           <div style={{background:"#fff",border:"1px solid #E7DED2",borderRadius:14,padding:20,gridColumn:"1/-1"}}>
             <div style={{fontSize:13,fontWeight:700,color:"#091C2A",marginBottom:12}}>📎 Documento Anexado — {file?.name}</div>
-            {fileDataURL.startsWith("data:application/pdf")
+            {ehPdf(file?.name, fileDataURL)
               ? <iframe src={fileDataURL} style={{width:"100%",height:400,border:"none",borderRadius:8}}/>
               : <img src={fileDataURL} alt="Fatura" style={{maxWidth:"100%",maxHeight:400,objectFit:"contain",borderRadius:8}}/>
             }

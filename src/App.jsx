@@ -7,6 +7,8 @@ import FluxoFuturo from "./FluxoFuturo.jsx";
 import ExtratosView from "./ExtratosView.jsx";
 import { useAuth, useContas, useFaturas, usePagamentosExtras, useOrcamento, useMovimentosCounts, useProfiles, useQuestionamentos, lerAnexo } from "./hooks.js";
 import { supabase } from "./supabase.js";
+import { guardarAnexo, fonteDoAnexo, ehPdf, ehImagem } from "./anexos.js";
+import MigrarAnexos from "./MigrarAnexos.jsx";
 import ComercialView from "./ComercialView.jsx";
 import PagamentosView from "./PagamentosView.jsx";
 import { CATEGORIAS_FATURA } from "./categorias.js";
@@ -432,7 +434,7 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
     const blob=new Blob(["﻿"+csv],{type:"text/csv;charset=utf-8"});
     const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="mapa_pagamentos.csv";a.click();
   };
-  const [form,setForm]=useState({empresa:"",projeto:"",fatura:"",fornecedor:"",categoria:"",tipo_projeto:"",valor:"",vencimento:"",previsao_pagamento:"",status:"Pendente em dia",obs:"",anexo_nome:"",anexo_b64:"",data_fatura:"",taxa_iva:23,iva_dedutivel:true});
+  const [form,setForm]=useState({empresa:"",projeto:"",fatura:"",fornecedor:"",categoria:"",tipo_projeto:"",valor:"",vencimento:"",previsao_pagamento:"",status:"Pendente em dia",obs:"",anexo_nome:"",anexo_b64:"",anexo_caminho:"",anexo_ficheiro:null,data_fatura:"",taxa_iva:23,iva_dedutivel:true});
 
   const hoje=new Date().toISOString().split("T")[0];
   const filtered=faturas.filter(f=>
@@ -481,7 +483,7 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
     paga: filtered.filter(f=>faturaPaga(f)).reduce((s,f)=>s+(f.valor||0),0),
   };
 
-  const reset=()=>{setForm({empresa:"",projeto:"",fatura:"",fornecedor:"",categoria:"",tipo_projeto:"",valor:"",vencimento:"",previsao_pagamento:"",status:"Pendente em dia",obs:"",anexo_nome:"",anexo_b64:"",data_fatura:"",taxa_iva:23,iva_dedutivel:true});setEditId(null);};
+  const reset=()=>{setForm({empresa:"",projeto:"",fatura:"",fornecedor:"",categoria:"",tipo_projeto:"",valor:"",vencimento:"",previsao_pagamento:"",status:"Pendente em dia",obs:"",anexo_nome:"",anexo_b64:"",anexo_caminho:"",anexo_ficheiro:null,data_fatura:"",taxa_iva:23,iva_dedutivel:true});setEditId(null);};
   const save = async () => {
     const total = parseFloat(form.valor) || 0;
 
@@ -498,8 +500,29 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
     // faz, para que uma fatura lançada à mão e uma importada deem o mesmo.
     const deduz = form.iva_dedutivel !== false;
     const { base, iva } = decomporPorTaxa(total, deduz ? form.taxa_iva : 0);
+    // ── O anexo vai para o balde ANTES de a linha ser gravada ───────────────
+    // Com o id já conhecido aqui, envia-se primeiro o ficheiro e grava-se a
+    // linha uma vez só, já com o caminho. Pela ordem inversa seriam duas
+    // escritas, e uma falha no meio deixava a fatura a dizer que tem anexo
+    // sem o ter.
+    //
+    // Se o envio falhar, PARA-SE. Gravar na mesma deixava uma fatura com
+    // `anexo_nome` preenchido e ficheiro nenhum — e é precisamente isso que o
+    // F1 (não marcar como paga sem fatura) vai passar a verificar: uma linha
+    // assim passaria por boa.
+    const idFat = editId || "f" + Date.now();
+    let doAnexo = {};
+    if (form.anexo_ficheiro) {
+      const env = await guardarAnexo({ cliente: supabase, tabela: "faturas", id: idFat, ficheiro: form.anexo_ficheiro });
+      if (!env.ok) { alert("Não foi possível guardar o anexo:\n\n" + env.erro + "\n\nA fatura não foi gravada."); return; }
+      doAnexo = { anexo_nome: env.anexo_nome, anexo_caminho: env.anexo_caminho, anexo_b64: "" };
+    }
+
+    // `anexo_ficheiro` é o File do browser e só existe no ecrã. Se fosse no
+    // payload, o PostgREST recusava a gravação inteira por coluna desconhecida.
+    const { anexo_ficheiro, ...formSemFicheiro } = form;
     const fat = {
-      ...form, id: editId || "f" + Date.now(), valor: total,
+      ...formSemFicheiro, ...doAnexo, id: idFat, valor: total,
       data_fatura: form.data_fatura || form.vencimento || null,
       taxa_iva: deduz ? (Number(form.taxa_iva) || 0) : null,
       valor_base: base, valor_iva: deduz ? iva : 0,
@@ -777,16 +800,18 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
                 <div style={{display:"flex",alignItems:"center",gap:10}}>
                   <label style={{background:"#F9F5EF",border:"1px solid #E3D9CC",borderRadius:8,padding:"9px 16px",fontSize:12,cursor:"pointer",color:"#4A5055",display:"inline-flex",alignItems:"center",gap:6}}>
                     📎 {form.anexo_nome || "Selecionar ficheiro"}
+                    {/* O ficheiro fica de lado, tal e qual; vai para o balde
+                        no momento de guardar. Antes era lido para base64 e
+                        metido DENTRO da linha — é isso que fez a base crescer
+                        e o Contas a Pagar passar do tempo. */}
                     <input type="file" accept=".pdf,.png,.jpg,.jpeg" style={{display:"none"}} onChange={e=>{
                       const f2=e.target.files[0];
                       if(!f2) return;
-                      const reader=new FileReader();
-                      reader.onload=()=>setForm(f=>({...f,anexo_nome:f2.name,anexo_b64:reader.result}));
-                      reader.readAsDataURL(f2);
+                      setForm(f=>({...f,anexo_nome:f2.name,anexo_ficheiro:f2,anexo_b64:"",anexo_caminho:""}));
                     }}/>
                   </label>
                   {form.anexo_nome&&<span style={{fontSize:11,color:"#1F7A54"}}>✓ {form.anexo_nome}</span>}
-                  {form.anexo_nome&&<button onClick={()=>setForm(f=>({...f,anexo_nome:"",anexo_b64:""}))} style={{background:"none",border:"none",color:"#A93226",cursor:"pointer",fontSize:13}}>✕</button>}
+                  {form.anexo_nome&&<button onClick={()=>setForm(f=>({...f,anexo_nome:"",anexo_b64:"",anexo_caminho:"",anexo_ficheiro:null}))} style={{background:"none",border:"none",color:"#A93226",cursor:"pointer",fontSize:13}}>✕</button>}
                 </div>
               </div>
             </div>
@@ -806,13 +831,25 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
               <div style={{fontSize:14,fontWeight:700,color:"#091C2A"}}>📎 {viewAnexo.anexo_nome}</div>
               <div style={{display:"flex",gap:8}}>
-                <a href={viewAnexo.anexo_b64} download={viewAnexo.anexo_nome} style={{background:"#091C2A",color:"#fff",padding:"6px 14px",borderRadius:7,fontSize:12,textDecoration:"none",fontWeight:600}}>⬇ Download</a>
+                <a href={viewAnexo.fonte} download={viewAnexo.anexo_nome} target="_blank" rel="noreferrer" style={{background:"#091C2A",color:"#fff",padding:"6px 14px",borderRadius:7,fontSize:12,textDecoration:"none",fontWeight:600}}>⬇ Download</a>
                 <button onClick={()=>setViewAnexo(null)} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:"#9DA2A6"}}>✕</button>
               </div>
             </div>
-            {viewAnexo.anexo_b64?.startsWith("data:application/pdf")?
-              <iframe src={viewAnexo.anexo_b64} style={{flex:1,minHeight:"70vh",border:"none",borderRadius:8}}/>:
-              <img src={viewAnexo.anexo_b64} alt="Fatura" style={{maxHeight:"75vh",objectFit:"contain",borderRadius:8}}/>
+            {/* O tipo sai do NOME do ficheiro. Olhar para o princípio dos
+                bytes ("data:application/pdf…") deixou de servir: um anexo no
+                balde chega como "https://…", e todos os PDFs migrados iriam
+                parar dentro de um <img>, a mostrar um ícone partido. */}
+            {!viewAnexo.fonte?
+              <div style={{padding:"40px 20px",textAlign:"center",color:"#7E8388",fontSize:13}}>
+                Não foi possível abrir este anexo.
+              </div>:
+             ehPdf(viewAnexo.anexo_nome,viewAnexo.fonte)?
+              <iframe src={viewAnexo.fonte} style={{flex:1,minHeight:"70vh",border:"none",borderRadius:8}}/>:
+             ehImagem(viewAnexo.anexo_nome,viewAnexo.fonte)?
+              <img src={viewAnexo.fonte} alt="Fatura" style={{maxHeight:"75vh",objectFit:"contain",borderRadius:8}}/>:
+              <div style={{padding:"40px 20px",textAlign:"center",color:"#7E8388",fontSize:13}}>
+                {viewAnexo.anexo_nome} — usa o Download para abrir.
+              </div>
             }
           </div>
         </div>
@@ -945,7 +982,13 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
                     <td style={{padding:"11px 14px",maxWidth:100}}><CelulaObs texto={f.obs} /></td>
                     <td style={{padding:"11px 14px"}}>
                       <div style={{display:"flex",gap:4}}>
-                        {f.anexo_nome&&<button onClick={async()=>setViewAnexo({...f, anexo_b64: await lerAnexo(f.id)})} title="Ver fatura" style={{background:"#EDF1F5",border:"none",color:"#2C4A63",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer"}}>📎</button>}
+                        {f.anexo_nome&&<button onClick={async()=>{
+                        // `fonte` é o que serve num <iframe>, num <img> e num
+                        // <a download>, venha o anexo do balde ou da coluna
+                        // antiga. Quem mostra não tem de saber de onde veio.
+                        const comB64 = f.anexo_caminho ? f : {...f, anexo_b64: await lerAnexo(f.id)};
+                        setViewAnexo({...comB64, fonte: await fonteDoAnexo(supabase, comB64)});
+                      }} title="Ver fatura" style={{background:"#EDF1F5",border:"none",color:"#2C4A63",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer"}}>📎</button>}
                         {canEdit&&!rejeitada&&!faturaPaga(f)&&<button onClick={()=>marcarPaga(f)} title="Marcar como paga" style={{background:"#EFF5F1",border:"1px solid #C9E3D5",color:"#1F7A54",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer",fontWeight:700}}>✓€</button>}
                         {canEdit&&<button onClick={async()=>{setForm({...f,valor:String(f.valor),anexo_nome:f.anexo_nome||"",anexo_b64:f.anexo_nome?await lerAnexo(f.id):""});setEditId(f.id);setShowForm(true);}} style={{background:"#EDF1F5",border:"none",color:"#2C4A63",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer"}}>✎</button>}
                         {canEdit&&<button onClick={async ()=>{
@@ -1062,6 +1105,11 @@ function UtilizadoresInner({ currentUser }) {
           + Novo Utilizador (no Supabase) ↗
         </a>
       </div>
+
+      {/* A migração dos anexos vive aqui porque é trabalho de administração e
+          corre uma vez só: fica à mão de quem tem de a correr e fora do
+          caminho de toda a gente. */}
+      <MigrarAnexos />
 
       {/* Cards dos utilizadores reais */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))", gap: 14 }}>
