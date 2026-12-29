@@ -841,25 +841,33 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
     () => new Set((itens || []).map(i => `${i.tipo_origem}:${i.origem_id}`)), [itens]);
   const [previewItem, setPreviewItem] = useState(null);  // {item, fatura|pagamento}
   // Selecção de itens para aprovação parcial — por defeito TODOS selecionados
-  const [selectedItens, setSelectedItens] = useState(null);   // Set<itemId> — null = ainda não inicializado
-  // Inicializar quando itens carregarem
-  useEffect(() => {
-    if (itens.length > 0 && selectedItens === null) {
-      setSelectedItens(new Set(itens.map(i => i.id)));
-    }
-  }, [itens, selectedItens]);
-  const toggleItemSel = (id) => {
-    setSelectedItens(prev => {
-      const s = new Set(prev || []);
-      if (s.has(id)) s.delete(id); else s.add(id);
-      return s;
-    });
+  // ── M5 · DECISÃO LINHA A LINHA ──────────────────────────────────────────
+  // Substituiu a aprovação por seleção que aqui estava. Na antiga, as linhas
+  // não escolhidas SAÍAM do mapa; agora cada linha é aprovada ou recusada por
+  // si, fica registado quem decidiu e quando, e uma linha recusada CONTINUA no
+  // mapa — riscada, com o nome de quem a recusou, e fora do total. A diferença
+  // que interessa é essa: a recusa passa a deixar rasto em vez de apagar a
+  // linha. (Modelo do ERP da Rio Capital, escolhido pelo Felipe em 29/12/2026.)
+  const [aDecidir, setADecidir] = useState(() => new Set());
+
+  const nivelAtual = mapa?.status === "pendente_nivel_1" ? 1
+                   : mapa?.status === "pendente_nivel_2" ? 2 : null;
+  const decisaoDe = (it) => {
+    if (it.recusado) return "recusado";
+    if (nivelAtual === 1) return it.aprovado_n1 ? "aprovado" : "pendente";
+    if (nivelAtual === 2) return it.aprovado_n2 ? "aprovado" : "pendente";
+    return "aprovado";          // mapa já fechado: o que não foi recusado passou
   };
-  const numSelecionados = selectedItens ? selectedItens.size : 0;
-  const totalSelecionado = selectedItens
-    ? itens.filter(i => selectedItens.has(i.id)).reduce((s, i) => s + (parseFloat(i.valor) || 0), 0)
-    : 0;
-  const todosSelecionados = selectedItens && itens.length > 0 && itens.every(i => selectedItens.has(i.id));
+  // Se o `select *` nem traz o campo, as colunas não existem na base.
+  const faltamColunasDecisao = itens.length > 0
+    && itens.every(i => i.aprovado_n1 === undefined && i.recusado === undefined);
+  const itensAtivos    = itens.filter(i => !i.recusado);
+  const itensRecusados = itens.filter(i => i.recusado);
+  const porDecidir     = itens.filter(i => decisaoDe(i) === "pendente");
+  const totalAtivo     = itensAtivos.reduce((s, i) => s + (parseFloat(i.valor) || 0), 0);
+  const tudoDecidido   = itens.length > 0 && porDecidir.length === 0;
+
+
 
   const nomeUser = (id) => profileById[id]?.email || profileById[id]?.nome || id || "—";
 
@@ -921,7 +929,11 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
   const podeAprovarN1 = isN1 && mapa.status === "pendente_nivel_1";
   const podeAprovarN2 = isN2 && mapa.status === "pendente_nivel_2";
   const podeRecusar = (podeAprovarN1 || podeAprovarN2);
-  const podeEliminar = mapa.status === "pendente_nivel_1" && (currentUser?.id === mapa.created_by || currentUser?.role === "admin");
+  // M7 · Eliminar enquanto o mapa não estiver DECIDIDO — em Pendente N1 ou N2.
+  // (Na LPX era só em N1; alinhado com a Rio em 29/12/2026.) Depois de
+  // aprovado ou recusado fica como registo e não se apaga.
+  const podeEliminar = (mapa.status === "pendente_nivel_1" || mapa.status === "pendente_nivel_2")
+    && (currentUser?.id === mapa.created_by || currentUser?.role === "admin");
 
   // ── M1/M2/M3 · mexer no conteúdo de um mapa já criado ────────────────────
   // Só enquanto não estiver aprovado. Depois de aprovado o mapa é um
@@ -1064,58 +1076,69 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
     console.log(`[aprovar] N${nivel} → sucesso`);
   };
 
-  // Aprovação PARCIAL: remove os itens não selecionados do mapa (voltam a estar disponíveis para incluir noutro mapa),
-  // ajusta total_valor e depois aprova o mapa no nível correspondente.
-  const aprovarSelecionados = async (nivel) => {
+  // ── M5 · gravar a decisão de UMA linha ───────────────────────────────────
+  const avisoColunas = (e) => {
+    const msg = (e?.message || "") + " " + (e?.details || "");
+    if (/aprovado_n1|aprovado_n2|recusado|column|schema cache/i.test(msg)) {
+      alert("Faltam colunas em 'mapas_pagamento_itens'.\n\n"
+          + "Corre o supabase/mapas-edicao.sql no SQL Editor do Supabase (uma vez só).");
+      return true;
+    }
+    return false;
+  };
+
+  const decidirItem = async (it, decisao, emLote = false) => {
     if (!currentUser?.id) { alert("Sem utilizador autenticado."); return; }
-    if (!selectedItens || selectedItens.size === 0) { alert("Selecciona pelo menos um item."); return; }
-    if (selectedItens.size === itens.length) {
-      // Todos selecionados → equivalente a "Aprovar Todos"
-      return aprovar(nivel);
-    }
-    const removidos = itens.filter(i => !selectedItens.has(i.id));
-    const mantidos  = itens.filter(i => selectedItens.has(i.id));
-    const novoTotal = mantidos.reduce((s, i) => s + (parseFloat(i.valor) || 0), 0);
-    const msg = `Vais aprovar ${mantidos.length} de ${itens.length} itens (${fmtFull(novoTotal)}).\n\n` +
-                `Os ${removidos.length} não selecionados vão ser REMOVIDOS deste mapa e ficam disponíveis para incluir noutro mapa.\n\n` +
-                `Confirmas?`;
-    if (!confirm(msg)) return;
-
-    // 1. Remove os não selecionados
-    const idsRemover = removidos.map(i => i.id);
-    const { error: eDel } = await supabase.from("mapas_pagamento_itens").delete().in("id", idsRemover);
-    if (eDel) { alert("Erro ao remover itens:\n\n" + eDel.message); return; }
-
-    // 2. Atualiza total_valor + aprova o nível
+    if (!nivelAtual) return;
     const agora = new Date().toISOString();
-    const updates = { total_valor: novoTotal };
-    if (nivel === 1) {
-      // Mesma escolha da aprovação total: quem tem nível 2 pode fechar já
-      const podeFecharJa = (currentUser.approval_level || 0) >= 2;
-      const fecharJa = podeFecharJa && confirm(
-        "Aprovar por completo os itens selecionados?\n\n" +
-        "OK — aprova os dois níveis e o mapa fica fechado.\n" +
-        "Cancelar — dá só a 1.ª aprovação."
-      );
-      updates.status = fecharJa ? "aprovado" : "pendente_nivel_2";
-      updates.aprovado_n1_por = currentUser.id;
-      updates.aprovado_n1_em = agora;
-      if (fecharJa) {
-        updates.aprovado_n2_por = currentUser.id;
-        updates.aprovado_n2_em = agora;
-      }
+    const limpoRecusa = { recusado: false, recusado_por: null, recusado_em: null };
+    let updates;
+    if (decisao === "recusado") {
+      updates = { recusado: true, recusado_por: currentUser.id, recusado_em: agora };
+    } else if (decisao === "pendente") {
+      updates = nivelAtual === 1
+        ? { aprovado_n1: false, aprovado_n1_por: null, aprovado_n1_em: null, ...limpoRecusa }
+        : { aprovado_n2: false, aprovado_n2_por: null, aprovado_n2_em: null, ...limpoRecusa };
     } else {
-      updates.status = "aprovado";
-      updates.aprovado_n2_por = currentUser.id;
-      updates.aprovado_n2_em = agora;
+      updates = nivelAtual === 1
+        ? { aprovado_n1: true, aprovado_n1_por: currentUser.id, aprovado_n1_em: agora, ...limpoRecusa }
+        : { aprovado_n2: true, aprovado_n2_por: currentUser.id, aprovado_n2_em: agora, ...limpoRecusa };
     }
-    const res = await onUpdate(mapaId, updates);
-    if (res?.error) { alert("Erro ao aprovar:\n\n" + (res.error.message || JSON.stringify(res.error))); return; }
-    if (!res?.data || res.data.length === 0) {
-      alert("Nada foi alterado (provavelmente RLS).");
-      return;
+    setADecidir(s => new Set(s).add(it.id));
+    try {
+      const { data, error } = await supabase
+        .from("mapas_pagamento_itens").update(updates).eq("id", it.id).select("id");
+      if (error) { if (!avisoColunas(error)) alert("Erro ao gravar a decisão:\n\n" + error.message); return; }
+      if (!data?.length) { avisoRLS("gravar a decisão"); return; }
+      if (!emLote) {
+        // Relê em vez de esperar pelo tempo real: se a tabela não estiver na
+        // publicação do Supabase, a decisão gravava e o ecrã não mexia.
+        await reloadItens();
+        await recalcularTotalAtivo();
+      }
+    } finally {
+      setADecidir(s => { const n = new Set(s); n.delete(it.id); return n; });
     }
-    console.log(`[aprovar parcial] N${nivel} → sucesso — ${mantidos.length} aprovados, ${removidos.length} removidos`);
+  };
+
+  const decidirRestantes = async (decisao) => {
+    if (!porDecidir.length) return;
+    const verbo = decisao === "aprovado" ? "Aprovar" : "Recusar";
+    if (!window.confirm(`${verbo} os ${porDecidir.length} pagamentos que ainda não foram decididos?`)) return;
+    for (const it of porDecidir) await decidirItem(it, decisao, true);
+    await reloadItens();
+    await recalcularTotalAtivo();
+  };
+
+  // O total do mapa passa a ser o dos itens NÃO recusados. Ao contrário do
+  // recalcularTotal, não mexe no estado nem nas aprovações do mapa: decidir
+  // uma linha não é editar o mapa, e não pode anular o N1.
+  const recalcularTotalAtivo = async () => {
+    const { data } = await supabase.from("mapas_pagamento_itens")
+      .select("valor, recusado").eq("mapa_id", mapaId);
+    const total = Math.round((data || []).filter(i => !i.recusado)
+      .reduce((t, i) => t + (parseFloat(i.valor) || 0), 0) * 100) / 100;
+    await onUpdate(mapaId, { total_valor: total });
   };
 
   const recusar = async () => {
@@ -1420,33 +1443,42 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
         )}
         {podeAprovarN1 && (
           <>
-            {!todosSelecionados && numSelecionados > 0 && (
-              <button onClick={() => aprovarSelecionados(1)}
-                style={{ background: "#2C4A63", color: "#fff", border: "none", padding: "9px 20px", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 700 }}>
-                ✓ Aprovar {numSelecionados} de {itens.length}
-              </button>
-            )}
-            <button onClick={() => aprovar(1)}
-              style={{ background:"#091C2A", color: "#fff", border: "none", padding: "9px 24px", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 700 }}>
-              ✓ Aprovar Todos (N1)
+            <button onClick={() => aprovar(1)} disabled={!tudoDecidido}
+              title={tudoDecidido ? "Fechar o nível N1"
+                : `Faltam ${porDecidir.length} pagamentos por decidir`}
+              style={{ background: tudoDecidido ? "#091C2A" : "#E7DED2",
+                       color: tudoDecidido ? "#fff" : "#9DA2A6", border: "none",
+                       padding: "9px 24px", borderRadius: 8,
+                       cursor: tudoDecidido ? "pointer" : "not-allowed",
+                       fontSize: 13, fontWeight: 700 }}>
+              {tudoDecidido ? "✓ Fechar N1" : `Faltam ${porDecidir.length} por decidir`}
             </button>
           </>
         )}
         {podeAprovarN2 && (
           <>
-            {!todosSelecionados && numSelecionados > 0 && (
-              <button onClick={() => aprovarSelecionados(2)}
-                style={{ background: "#2C4A63", color: "#fff", border: "none", padding: "9px 20px", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 700 }}>
-                ✓ Aprovar {numSelecionados} de {itens.length}
-              </button>
-            )}
-            <button onClick={() => aprovar(2)}
-              style={{ background:"#091C2A", color: "#fff", border: "none", padding: "9px 24px", borderRadius: 8, cursor: "pointer", fontSize: 13, fontWeight: 700 }}>
-              ✓ Aprovar Todos (N2 Final)
+            <button onClick={() => aprovar(2)} disabled={!tudoDecidido}
+              title={tudoDecidido ? "Fechar o nível N2 Final"
+                : `Faltam ${porDecidir.length} pagamentos por decidir`}
+              style={{ background: tudoDecidido ? "#091C2A" : "#E7DED2",
+                       color: tudoDecidido ? "#fff" : "#9DA2A6", border: "none",
+                       padding: "9px 24px", borderRadius: 8,
+                       cursor: tudoDecidido ? "pointer" : "not-allowed",
+                       fontSize: 13, fontWeight: 700 }}>
+              {tudoDecidido ? "✓ Fechar N2 Final" : `Faltam ${porDecidir.length} por decidir`}
             </button>
           </>
         )}
       </div>
+
+      {faltamColunasDecisao && (
+        <div style={{ background: "#FBEDEB", border: "1px solid #EFCFC9", borderRadius: 10,
+                      padding: "12px 16px", fontSize: 12, color: "#8E2A20", marginBottom: 12 }}>
+          <strong>A decisão linha a linha ainda não está ligada.</strong> Faltam colunas na tabela
+          <code style={{ margin: "0 4px" }}>mapas_pagamento_itens</code> — corre o
+          <code style={{ margin: "0 4px" }}>supabase/mapas-edicao.sql</code> no SQL Editor do Supabase.
+        </div>
+      )}
 
       {/* Itens */}
       <div style={{ background: "#fff", borderRadius: 10, overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
@@ -1455,10 +1487,22 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
             Itens do mapa ({itens.length})
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {(podeAprovarN1 || podeAprovarN2) && selectedItens && !todosSelecionados && (
-              <div style={{ fontSize: 11, color: "#2C4A63", fontFamily: "var(--fonte-numero)", background: "#EDF1F5", padding: "5px 12px", borderRadius: 6, fontWeight: 600 }}>
-                {numSelecionados}/{itens.length} selecionados · {fmtFull(totalSelecionado)}
+            {(podeAprovarN1 || podeAprovarN2) && (
+              <div style={{ fontSize: 11, fontFamily: "var(--fonte-numero)", fontWeight: 600,
+                            padding: "5px 12px", borderRadius: 6,
+                            background: tudoDecidido ? "#EAF3EE" : "#EDF1F5",
+                            color: tudoDecidido ? "#1F7A54" : "#2C4A63" }}>
+                {tudoDecidido ? `tudo decidido · ${fmtFull(totalAtivo)}`
+                              : `${porDecidir.length} por decidir`}
               </div>
+            )}
+            {(podeAprovarN1 || podeAprovarN2) && porDecidir.length > 0 && (
+              <button onClick={() => decidirRestantes("aprovado")}
+                title="Aprovar de uma vez os que ainda não foram decididos"
+                style={{ background: "#1F7A54", color: "#fff", border: "none", padding: "6px 14px",
+                         borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>
+                ✓ Aprovar todos os novos ({porDecidir.length})
+              </button>
             )}
             {podeEditarConteudo && (
               <button onClick={() => setAdicionarAberto(true)}
@@ -1476,13 +1520,10 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
             <thead>
               <tr style={{ background: "#FBF7F1" }}>
                 {(podeAprovarN1 || podeAprovarN2) && (
-                  <th style={{ padding: "10px 8px", fontWeight: 600, textAlign: "center", width: 36 }}>
-                    <input type="checkbox" checked={todosSelecionados}
-                      onChange={e => {
-                        if (e.target.checked) setSelectedItens(new Set(itens.map(i => i.id)));
-                        else setSelectedItens(new Set());
-                      }}
-                      style={{ cursor: "pointer", width: 15, height: 15 }} title="Selecionar/desselecionar todos" />
+                  <th style={{ padding: "10px 8px", fontWeight: 600, color: "#5C6166",
+                               textTransform: "uppercase", fontSize: 10,
+                               fontFamily: "var(--fonte-numero)", textAlign: "center", width: 74 }}>
+                    Decisão
                   </th>
                 )}
                 <th style={{ padding: "10px 16px", fontWeight: 600, color: "#5C6166", textTransform: "uppercase", fontSize: 10, fontFamily: "var(--fonte-numero)", textAlign: "left" }}>Tipo</th>
@@ -1508,28 +1549,10 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
                 empresasOrdenadas.forEach(emp => {
                   const grupo = byEmpresa[emp];
                   const podeSel = podeAprovarN1 || podeAprovarN2;
-                  const gruposSelIds = grupo.items.map(i => i.id);
-                  const todosGrupoSel = selectedItens && gruposSelIds.every(id => selectedItens.has(id));
-                  const nenhumGrupoSel = selectedItens && gruposSelIds.every(id => !selectedItens.has(id));
                   // Cabeçalho da empresa
                   rows.push(
                     <tr key={`hdr_${emp}`} style={{ background: "#EDF1F5", borderTop: "2px solid #CBDAE5" }}>
-                      {podeSel && (
-                        <td style={{ padding: "8px 8px", textAlign: "center", background: "#EDF1F5" }}>
-                          <input type="checkbox" checked={!!todosGrupoSel}
-                            ref={el => { if (el) el.indeterminate = !todosGrupoSel && !nenhumGrupoSel; }}
-                            onChange={e => {
-                              setSelectedItens(prev => {
-                                const s = new Set(prev || []);
-                                if (e.target.checked) gruposSelIds.forEach(id => s.add(id));
-                                else gruposSelIds.forEach(id => s.delete(id));
-                                return s;
-                              });
-                            }}
-                            style={{ cursor: "pointer", width: 14, height: 14 }}
-                            title={`Selecionar/desselecionar todos de ${emp}`} />
-                        </td>
-                      )}
+                      {podeSel && <td style={{ background: "#EDF1F5" }}></td>}
                       <td colSpan={4} style={{ padding: "8px 16px", fontWeight: 700, color: "#2C4A63", fontSize: 12, textTransform: "uppercase", fontFamily: "var(--fonte-numero)", letterSpacing: 0.5 }}>
                         📂 {emp} ({grupo.items.length})
                       </td>
@@ -1547,17 +1570,39 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
                               : null;
                     const obs = descricaoDoItem(it, src);
                     const temAnexo = !!src?.anexo_nome;   // idem
-                    const itemSelecionado = selectedItens && selectedItens.has(it.id);
+                    const decisao = decisaoDe(it);
+                    const recusado = decisao === "recusado";
+                    const aGravarEste = aDecidir.has(it.id);
                     rows.push(
-                      <tr key={it.id} style={{ borderBottom: "1px solid #F7F2EA", background: podeSel && !itemSelecionado ? "#FBF7F1" : "#fff", opacity: podeSel && !itemSelecionado ? 0.55 : 1 }}>
+                      <tr key={it.id} style={{ borderBottom: "1px solid #F7F2EA",
+                        background: recusado ? "#FBEDEB" : "#fff",
+                        opacity: aGravarEste ? 0.5 : 1 }}>
                         {podeSel && (
-                          <td style={{ padding: "8px 8px", textAlign: "center", verticalAlign: "top" }}>
-                            <input type="checkbox" checked={!!itemSelecionado}
-                              onChange={() => toggleItemSel(it.id)}
-                              style={{ cursor: "pointer", width: 14, height: 14 }} />
+                          <td style={{ padding: "8px 6px", textAlign: "center", verticalAlign: "top" }}>
+                            <div style={{ display: "flex", gap: 3, justifyContent: "center" }}>
+                              <button disabled={aGravarEste}
+                                onClick={() => decidirItem(it, decisao === "aprovado" ? "pendente" : "aprovado")}
+                                title={decisao === "aprovado" ? "Aprovado — clica para voltar atrás" : "Aprovar este pagamento"}
+                                style={{ background: decisao === "aprovado" ? "#1F7A54" : "#F1E9DE",
+                                         color: decisao === "aprovado" ? "#fff" : "#9DA2A6",
+                                         border: "none", padding: "3px 8px", borderRadius: 5,
+                                         fontSize: 11, cursor: "pointer" }}>✓</button>
+                              <button disabled={aGravarEste}
+                                onClick={() => decidirItem(it, recusado ? "pendente" : "recusado")}
+                                title={recusado ? "Recusado — clica para voltar atrás" : "Recusar este pagamento"}
+                                style={{ background: recusado ? "#A93226" : "#F1E9DE",
+                                         color: recusado ? "#fff" : "#9DA2A6",
+                                         border: "none", padding: "3px 8px", borderRadius: 5,
+                                         fontSize: 11, cursor: "pointer" }}>✕</button>
+                            </div>
+                            {recusado && it.recusado_por && (
+                              <div style={{ fontSize: 9, color: "#A93226", marginTop: 3 }}>
+                                {nomeUser(it.recusado_por)}
+                              </div>
+                            )}
                           </td>
                         )}
-                        <td style={{ padding: "8px 16px 8px 32px", color: "#7E8388", fontSize: 11, fontFamily: "var(--fonte-numero)", verticalAlign: "top" }}>{it.tipo_origem}</td>
+                        <td style={{ padding: "8px 16px 8px 32px", color: "#7E8388", fontSize: 11, fontFamily: "var(--fonte-numero)", verticalAlign: "top", textDecoration: recusado ? "line-through" : "none" }}>{it.tipo_origem}</td>
                         <td style={{ padding: "8px 16px", fontFamily: "var(--fonte-numero)", fontSize: 11, verticalAlign: "top" }}>{fmtDate(it.vencimento)}</td>
                         <td style={{ padding: "8px 16px", verticalAlign: "top" }}>
                           <div>{it.fornecedor && <span style={{ color: "#7E8388", marginRight: 6 }}>{it.fornecedor} ·</span>}{it.descricao}</div>
@@ -1598,8 +1643,15 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
               })()}
               <tr style={{ background: "#091C2A", color: "#fff" }}>
                 {(podeAprovarN1 || podeAprovarN2) && <td style={{ background: "#091C2A" }}></td>}
-                <td colSpan={4} style={{ padding: "12px 16px", textAlign: "right", fontFamily: "var(--fonte-numero)", color: "#9DA2A6", textTransform: "uppercase", fontSize: 11, letterSpacing: 0.5 }}>Total Geral</td>
-                <td style={{ padding: "12px 16px", textAlign: "right", fontFamily: "var(--fonte-numero)", fontSize: 15, fontWeight: 700, color: "#BAA685" }}>{fmtFull(mapa.total_valor)}</td>
+                <td colSpan={4} style={{ padding: "12px 16px", textAlign: "right", fontFamily: "var(--fonte-numero)", color: "#9DA2A6", textTransform: "uppercase", fontSize: 11, letterSpacing: 0.5 }}>
+                  Total Geral
+                  {itensRecusados.length > 0 && (
+                    <span style={{ textTransform: "none", letterSpacing: 0, marginLeft: 8, color: "#C9938C" }}>
+                      (sem {itensRecusados.length} recusado{itensRecusados.length > 1 ? "s" : ""})
+                    </span>
+                  )}
+                </td>
+                <td style={{ padding: "12px 16px", textAlign: "right", fontFamily: "var(--fonte-numero)", fontSize: 15, fontWeight: 700, color: "#BAA685" }}>{fmtFull(totalAtivo)}</td>
                 <td style={{ background: "#091C2A" }}></td>
               </tr>
             </tbody>
