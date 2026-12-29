@@ -10,7 +10,9 @@ import { linhasDeFluxo as linhasDeVendasBase, soReceita,
          contaDaVenda, comissaoDaVenda } from "./vendas.js";
 import { CATEGORIAS } from "./categorias.js";
 import { categoriasDa, comOValorAtual } from "./categoriasEmpresa.js";
-import { faturaPaga, faturaAtrasada, statusFatura } from "./status.js";
+import { faturaPaga, faturaAtrasada, statusFatura, podeMarcarPaga } from "./status.js";
+import PrevisoesSemFatura from "./PrevisoesSemFatura.jsx";
+import { lerSaidasDoPeriodo } from "./hooks.js";
 import { fmtEUR as fmtEuro } from "./formato.js";
 import { labelEmpresa, EMPRESAS as EMPRESAS_TODAS, GRUPOS, GRUPOS_INFO } from "./empresas.js";
 import { temFunding, pctFunding, linhaFunding, ERRO_SEM_COLUNAS, faltamColunas, CATEGORIA_FUNDING } from "./funding.js";
@@ -120,7 +122,12 @@ export default function FluxoFuturo({ faturas: faturasTodas, faturasLoading, pag
   const [natureza, setNatureza] = useState("todos");   // todos | real | previsto
   const [mostrarVazios, setMostrarVazios] = useState(false);
   const [converter, setConverter] = useState(null);    // previsão a converter em fatura
-  const [aproximar, setAproximar] = useState(false);   // painel de aproximação em lote
+  const [aproximar, setAproximar] = useState(false);
+  // F3 — a lista das previsões sem fatura. As saídas do banco só se vão
+  // buscar quando alguém abre o painel: servem para o X2 (dizer quais já
+  // parecem pagas) e não valem o peso de virem sempre.
+  const [semFatura, setSemFatura] = useState(false);
+  const [saidas, setSaidas] = useState([]);   // painel de aproximação em lote
 
   // ── Plano de obra ────────────────────────────────────────────────────────
   // Só existe para os projetos com obra, e só quando um está escolhido: um
@@ -504,6 +511,10 @@ export default function FluxoFuturo({ faturas: faturasTodas, faturasLoading, pag
   };
   const handleMarkFaturaPaid = async (fat) => {
     if (!onUpdateFatura) return;
+    // F1 — a mesma regra do Contas a Pagar. Sem isto, bastava vir marcar aqui
+    // a fatura que o outro ecrã recusou.
+    const pode = podeMarcarPaga(fat);
+    if (!pode.pode) { alert(pode.motivo + "\n\nAnexa-o em Contas a Pagar, no 📎+ da linha."); return; }
     const res = await onUpdateFatura(fat.id, { status: "Pago" });
     if (res?.error) {
       alert("Erro ao marcar fatura como paga:\n\n" + (res.error.message || res.error));
@@ -868,6 +879,14 @@ export default function FluxoFuturo({ faturas: faturasTodas, faturasLoading, pag
               {lbl}
             </button>
           ))}
+          <button onClick={async () => {
+              setSemFatura(true);
+              setSaidas(await lerSaidasDoPeriodo({ empresas: [...empSel] }));
+            }}
+            title="Despesas previstas que ainda não têm documento"
+            style={{ background: "#F3EEE6", border: "1px solid #E7DED2", color: "#5C6166", padding: "7px 14px", borderRadius: 8, fontSize: 12, cursor: "pointer" }}>
+            Sem fatura
+          </button>
           {isAdmin && (
             <button onClick={() => setAproximar(true)}
               title="Procurar faturas que correspondam às despesas previstas"
@@ -1341,6 +1360,24 @@ export default function FluxoFuturo({ faturas: faturasTodas, faturasLoading, pag
           onAplicar={aplicarPlanoObra}
           onFechar={() => setPlanoAberto(false)} />
       )}
+
+      {/* F3 — a lista das previsões sem fatura.
+          As previsões guardam a data em `data_inicio` e o painel (como o
+          resto do motor de parecença) fala em `data`. A conversão faz-se
+          AQUI, à entrada: se fosse esquecida, nenhuma previsão contaria como
+          vencida, a lista vinha sempre vazia e pareceria que estava tudo em
+          dia — a pior maneira de uma coisa destas falhar. */}
+      <PrevisoesSemFatura
+        aberto={semFatura}
+        previsoes={(pagamentosExtras || [])
+          .filter(p => p.tipo !== "entrada"
+            && !["Paga", "Pago", "Convertida"].includes(p.status)
+            && pertenceAoFiltro(p.empresa))
+          .map(p => ({ ...p, data: p.data_inicio }))}
+        movimentos={saidas}
+        nomeEmpresa={labelEmpresa}
+        onConverter={(p) => { setSemFatura(false); setConverter(p); }}
+        onFechar={() => setSemFatura(false)} />
 
       {aproximar && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", zIndex: 215, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}

@@ -250,6 +250,63 @@ export function useFaturas() {
  * Devolve "" quando a fatura não tem anexo ou a leitura falha: quem chama usa
  * `anexo_nome` para saber se há anexo, e esse vem na listagem.
  */
+/**
+ * F4 — as saídas do banco que podem ter pago esta fatura.
+ *
+ * Vai-se buscar só quando alguém abre a janela de conciliação, e só o que
+ * interessa: as SAÍDAS da empresa da fatura, numa janela de dois meses à
+ * volta da data em que se tencionava pagar.
+ *
+ * Trazer o extrato todo para o ecrã do Contas a Pagar seria repetir o erro
+ * que nos deu o ecrã em branco — são dezenas de milhar de linhas, e a
+ * conciliação de uma fatura olha para um punhado delas.
+ *
+ * A janela é generosa de propósito (60 dias para cada lado): uma fatura
+ * prevista para o dia 30 paga-se muitas vezes no início do mês seguinte, e
+ * uma janela apertada escondia exactamente o caso normal.
+ */
+export async function lerMovimentosParaConciliar(fatura, { dias = 60 } = {}) {
+  if (!fatura) return []
+  const ref = String(fatura.previsao_pagamento || fatura.vencimento || '').slice(0, 10)
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(ref) ? new Date(ref + 'T00:00:00') : new Date()
+  const iso = (d) => new Date(d).toISOString().slice(0, 10)
+  const de = iso(base.getTime() - dias * 86400000)
+  const ate = iso(base.getTime() + dias * 86400000)
+
+  let q = supabase.from('movimentos').select('*')
+    .lt('valor', 0)                      // só saídas: uma fatura não se paga com uma entrada
+    .gte('data', de).lte('data', ate)
+    .order('data', { ascending: false }).limit(400)
+
+  // Faturas antigas sem empresa existem; nesse caso não se filtra, senão
+  // ficavam sem sugestão nenhuma para sempre.
+  if (fatura.empresa) q = q.eq('empresa_id', fatura.empresa)
+
+  const { data, error } = await q
+  if (error) { console.error('lerMovimentosParaConciliar:', error.message); return [] }
+  return data || []
+}
+
+/**
+ * X2 — as saídas do banco de um período, para ver quais previsões já estão
+ * pagas sem ninguém as ter fechado.
+ *
+ * Só saídas e só um ano para trás: é para isto que serve, e trazer o extrato
+ * inteiro para o ecrã do Fluxo Futuro era repetir o erro que deu o ecrã em
+ * branco no Contas a Pagar.
+ */
+export async function lerSaidasDoPeriodo({ empresas = [], meses = 12 } = {}) {
+  const de = new Date(Date.now() - meses * 30 * 86400000).toISOString().slice(0, 10)
+  let q = supabase.from('movimentos').select('*')
+    .lt('valor', 0).gte('data', de)
+    .order('data', { ascending: false }).limit(3000)
+  // Sem empresas escolhidas, o ecrã está em "Todos" — não se filtra.
+  if (empresas.length) q = q.in('empresa_id', empresas)
+  const { data, error } = await q
+  if (error) { console.error('lerSaidasDoPeriodo:', error.message); return [] }
+  return data || []
+}
+
 export async function lerAnexo(id) {
   if (!id) return ''
   const { data, error } = await supabase

@@ -73,8 +73,15 @@ console.log("\nO clipe decide-se pelo NOME do anexo, que vem na listagem:");
 {
   // Se continuasse a decidir-se por `anexo_b64`, o botão desaparecia de todas
   // as faturas no momento em que a listagem deixou de trazer os bytes.
-  ok(/\{f\.anexo_nome&&<button/.test(app),
-     "Contas a Pagar: o botão 📎 aparece se houver anexo_nome");
+  // O botão passou a ser um componente (AnexoLinha, no F1), que também
+  // serve para anexar. O que importa continua a ser o mesmo: quem decide se
+  // há anexo é o NOME, que vem na listagem, e não os bytes, que não vêm.
+  ok(/<AnexoLinha\s/.test(app), "Contas a Pagar: a linha mostra o estado do anexo");
+  {
+    const comp = readFileSync("src/AnexoLinha.jsx", "utf8");
+    ok(/faturaTemAnexo/.test(comp) && !/anexo_b64/.test(comp.replace(/anexo_b64: ''/g, "")),
+       "e decide-o pelo nome/caminho, nunca pelos bytes");
+  }
   ok(!/\{f\.anexo_b64&&<button/.test(app),
      "e já não depende dos bytes");
   ok(/const temAnexo = !!c\._fatura\?\.anexo_nome;/.test(pag),
@@ -92,10 +99,13 @@ console.log("\nQuem precisa mesmo dos bytes, pede-os:");
   // nada é trazido enquanto ninguém clicar, e o base64 só se vai buscar quando
   // é mesmo lá que o ficheiro está.
   {
-    const clique = (app.match(/onClick=\{async\s*\(\)\s*=>\s*\{[\s\S]{0,420}?setViewAnexo\([\s\S]{0,200}?\}\}/) || [""])[0];
-    ok(/await lerAnexo\(f\.id\)/.test(clique) && /fonteDoAnexo/.test(clique),
+    // O clique vive agora no onVer passado ao AnexoLinha. O que interessa não
+    // mudou: nada é trazido enquanto ninguém clicar, e o base64 só se vai
+    // buscar quando é mesmo lá que o ficheiro está.
+    const ver = (app.match(/onVer=\{async\([\s\S]{0,500}?\}\}/) || [""])[0];
+    ok(/await lerAnexo\(fx\.id\)/.test(ver) && /fonteDoAnexo/.test(ver),
        "ver o anexo vai buscá-lo ao clicar");
-    ok(/anexo_caminho\s*\?/.test(clique),
+    ok(/anexo_caminho\s*\?/.test(ver),
        "e só pede o base64 às faturas que ainda não foram migradas");
   }
   // Esta é a que faria perder dados: abrir para editar e gravar sem o anexo

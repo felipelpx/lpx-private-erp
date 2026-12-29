@@ -1,4 +1,8 @@
 import { useState, useMemo } from "react";
+import AnexoLinha from "./AnexoLinha.jsx";
+import { fonteDoAnexo } from "./anexos.js";
+import VerDocumento from "./VerDocumento.jsx";
+import { supabase } from "./supabase.js";
 import { EMPRESAS, agruparPorGrupo } from "./empresas.js";
 import { useRecebiveis, usePagamentosExtras } from "./hooks.js";
 import { soReceita, ehFundingDeBanco } from "./vendas.js";
@@ -33,13 +37,30 @@ export default function ContasReceber({ currentUser, empresasVisiveis }) {
   const empresas = Array.isArray(empresasVisiveis) ? empresasVisiveis : EMPRESAS;
   const podeEditar = currentUser?.role === "admin" || currentUser?.role === "gestor";
   const { recebiveis, loading, addRecebivel, updateRecebivel, deleteRecebivel } = useRecebiveis();
+  const [verDoc, setVerDoc] = useState(null);   // F2 — o documento que está aberto
   // As entradas previstas no Fluxo Futuro também são contas a receber.
   // Aparecem aqui em conjunto, marcadas com a origem, para a carteira ser uma só.
   const { pagamentos, updatePagamento } = usePagamentosExtras();
 
-  // Obrigatório escolher um projeto — olhar tudo junto não ajuda a decidir
-  const [empSel, setEmpSel] = useState(empresas[0]?.id || "");
-  const [fStatus, setFStatus] = useState("Todos");
+  // Empresas e estados são ESCOLHAS MÚLTIPLAS: conjuntos vazios querem dizer
+  // "todos". Antes via-se um projeto de cada vez, e para somar dois era
+  // preciso somar à mão. (Pedido do Felipe, 29/12/2026.)
+  //
+  // Vazio = todos, e não "nenhum", de propósito: assim o ecrã abre com a
+  // carteira inteira à vista, e quem quiser um projeto restringe. O contrário
+  // abria sempre vazio.
+  const [empSel, setEmpSel] = useState(() => new Set());
+  const [fStatus, setFStatus] = useState(() => new Set());
+  const [painelEmp, setPainelEmp] = useState(false);   // o painel está aberto?
+  const [pesqEmp, setPesqEmp] = useState("");          // pesquisa de projeto
+  const alterna = (setter) => (v) => setter(a => {
+    const n = new Set(a); n.has(v) ? n.delete(v) : n.add(v); return n;
+  });
+  // Uma empresa passa quando não há filtro nenhum, ou quando está escolhida.
+  const empPassa = (id) => empSel.size === 0 || empSel.has(id);
+  const statusPassa = (st) => fStatus.size === 0 || fStatus.has(st || "Previsto");
+  // Para o «+ Novo recebível»: se houver exactamente uma escolhida, é essa.
+  const empresaParaNovo = empSel.size === 1 ? [...empSel][0] : (empresas[0]?.id || "");
   // O filtro por data é UM intervalo. Os atalhos lá em baixo só o preenchem —
   // não há um segundo estado a dizer "está no modo mês", que é como o botão
   // aceso acabava a discordar das caixas de data.
@@ -76,8 +97,8 @@ export default function ContasReceber({ currentUser, empresasVisiveis }) {
   const lista = useMemo(() => [...soReceita(recebiveis).map(r => ({ ...r, _origem: "carteira" })),
                                ...soReceita(doFluxo)]
     .filter(r => ids.includes(r.empresa))
-    .filter(r => r.empresa === empSel)
-    .filter(r => fStatus === "Todos" || (r.status || "Previsto") === fStatus)
+    .filter(r => empPassa(r.empresa))
+    .filter(r => statusPassa(r.status))
     .filter(r => dentroDoIntervalo(r.data_prevista, intervalo))
     .sort((a, b) => (a.data_prevista || "9999").localeCompare(b.data_prevista || "9999")),
     [recebiveis, doFluxo, ids, empSel, fStatus, intervalo]);
@@ -87,15 +108,15 @@ export default function ContasReceber({ currentUser, empresasVisiveis }) {
   // de ver uma linha por ela não ter data nenhuma.
   const nSemData = useMemo(() => !temIntervalo(intervalo) ? 0 :
     [...soReceita(recebiveis).map(r => ({ ...r, _origem: "carteira" })), ...soReceita(doFluxo)]
-      .filter(r => ids.includes(r.empresa) && r.empresa === empSel)
-      .filter(r => fStatus === "Todos" || (r.status || "Previsto") === fStatus)
+      .filter(r => ids.includes(r.empresa) && empPassa(r.empresa))
+      .filter(r => statusPassa(r.status))
       .filter(r => !r.data_prevista).length,
     [recebiveis, doFluxo, ids, empSel, fStatus, intervalo]);
 
   // Quantas linhas ficaram de fora por serem funding, para o ecrã não
   // esconder nada em silêncio.
   const nFunding = useMemo(() => [...(recebiveis || []), ...doFluxo]
-    .filter(r => r.empresa === empSel && ehFundingDeBanco(r)).length,
+    .filter(r => empPassa(r.empresa) && ehFundingDeBanco(r)).length,
     [recebiveis, doFluxo, empSel]);
 
   const tot = {
@@ -196,22 +217,100 @@ export default function ContasReceber({ currentUser, empresasVisiveis }) {
 
       {/* Filtros */}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        {["Todos", ...STATUS].map(s => (
-          <button key={s} onClick={() => setFStatus(s)}
-            style={{ background: fStatus === s ? "#091C2A" : "#E7DED2", color: fStatus === s ? "#fff" : "#5C6166", border: "none", padding: "6px 14px", borderRadius: 20, fontSize: 12, cursor: "pointer" }}>
-            {s}
+        {/* ESTADOS — escolha múltipla. «Todos» é o conjunto vazio. */}
+        <button onClick={() => setFStatus(new Set())}
+          style={{ background: fStatus.size === 0 ? "#091C2A" : "#E7DED2", color: fStatus.size === 0 ? "#fff" : "#5C6166", border: "none", padding: "6px 14px", borderRadius: 20, fontSize: 12, cursor: "pointer" }}>
+          Todos
+        </button>
+        {STATUS.map(st => {
+          const ligado = fStatus.has(st);
+          return (
+            <button key={st} onClick={() => alterna(setFStatus)(st)}
+              title={ligado ? `A mostrar ${st} — clica para tirar` : `Juntar ${st} ao que está à vista`}
+              style={{ background: ligado ? "#091C2A" : "#E7DED2", color: ligado ? "#fff" : "#5C6166", border: "none", padding: "6px 14px", borderRadius: 20, fontSize: 12, cursor: "pointer" }}>
+              {ligado ? "✓ " : ""}{st}
+            </button>
+          );
+        })}
+
+        {/* EMPRESAS — painel de caixas de seleção, com pesquisa de projeto. */}
+        <div style={{ position: "relative" }}>
+          <button onClick={() => setPainelEmp(v => !v)} title="Escolher projetos"
+            style={{ background: "#fff", border: "1px solid #D8CCBB", borderRadius: 20, padding: "6px 14px", fontSize: 12, outline: "none", fontWeight: 600, cursor: "pointer", color: "#23292D" }}>
+            {empSel.size === 0 ? "Todos os projetos"
+              : empSel.size === 1 ? (empresas.find(e => e.id === [...empSel][0])?.nome || "1 projeto")
+              : `${empSel.size} projetos`} ▾
           </button>
-        ))}
-        <select value={empSel} onChange={e => setEmpSel(e.target.value)}
-          style={{ background: "#fff", border: "1px solid #D8CCBB", borderRadius: 20, padding: "6px 14px", fontSize: 12, outline: "none", fontWeight: 600 }}>
-          {agruparPorGrupo(empresas).map(b => (
-            <optgroup key={b.grupo} label={b.info.nome}>
-              {b.empresas.map(e => <option key={e.id} value={e.id}>{e.nome}</option>)}
-            </optgroup>
-          ))}
-        </select>
+          {painelEmp && (
+            <>
+              {/* Fecha ao clicar fora, sem apanhar os cliques do painel. */}
+              <div onClick={() => setPainelEmp(false)}
+                style={{ position: "fixed", inset: 0, zIndex: 40 }} />
+              <div style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, zIndex: 41,
+                            background: "#fff", border: "1px solid #D8CCBB", borderRadius: 10,
+                            boxShadow: "0 12px 34px rgba(9,28,42,0.18)", width: 320,
+                            maxHeight: 420, display: "flex", flexDirection: "column" }}>
+                <div style={{ padding: 10, borderBottom: "1px solid #F1E9DE" }}>
+                  <input autoFocus value={pesqEmp} onChange={e => setPesqEmp(e.target.value)}
+                    placeholder="Pesquisar projeto…"
+                    style={{ width: "100%", boxSizing: "border-box", border: "1px solid #E7DED2",
+                             borderRadius: 8, padding: "7px 10px", fontSize: 12, outline: "none" }} />
+                  <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                    <button onClick={() => setEmpSel(new Set())}
+                      style={{ background: "none", border: "none", color: "#8C6E43", fontSize: 11,
+                               cursor: "pointer", textDecoration: "underline", padding: 0 }}>
+                      todos
+                    </button>
+                    <button onClick={() => setEmpSel(new Set(empresas.map(e => e.id)))}
+                      style={{ background: "none", border: "none", color: "#8C6E43", fontSize: 11,
+                               cursor: "pointer", textDecoration: "underline", padding: 0 }}>
+                      escolher todos
+                    </button>
+                  </div>
+                </div>
+                <div style={{ overflowY: "auto", padding: "4px 0" }}>
+                  {agruparPorGrupo(empresas).map(b => {
+                    const visiveis = b.empresas.filter(e =>
+                      !pesqEmp || e.nome.toLowerCase().includes(pesqEmp.toLowerCase()));
+                    if (!visiveis.length) return null;
+                    return (
+                      <div key={b.grupo}>
+                        <div style={{ fontSize: 9.5, color: "#9DA2A6", textTransform: "uppercase",
+                                      letterSpacing: "0.08em", padding: "7px 12px 3px",
+                                      fontFamily: "var(--fonte-numero)" }}>
+                          {b.info.nome}
+                        </div>
+                        {visiveis.map(e => (
+                          <div key={e.id}
+                            style={{ display: "flex", alignItems: "center", gap: 8,
+                                     padding: "5px 12px", fontSize: 12.5 }}>
+                            <input type="checkbox" id={`emp_${e.id}`} checked={empSel.has(e.id)}
+                              onChange={() => alterna(setEmpSel)(e.id)}
+                              style={{ cursor: "pointer" }} />
+                            <label htmlFor={`emp_${e.id}`}
+                              style={{ cursor: "pointer", flex: 1, color: "#23292D" }}>{e.nome}</label>
+                            {/* Atalho para o caso mais comum: ver só este. */}
+                            <button onClick={() => { setEmpSel(new Set([e.id])); setPainelEmp(false); }}
+                              title="Ver só este projeto"
+                              style={{ background: "none", border: "none", color: "#8C6E43",
+                                       fontSize: 10, cursor: "pointer" }}>só este</button>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                  {empresas.every(e => pesqEmp && !e.nome.toLowerCase().includes(pesqEmp.toLowerCase())) && (
+                    <div style={{ padding: 18, textAlign: "center", color: "#9DA2A6", fontSize: 12 }}>
+                      Nenhum projeto com esse nome.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
         {podeEditar && (
-          <button onClick={() => setForm({ ...VAZIO, empresa: empSel !== "todas" ? empSel : empresas[0]?.id || "" })}
+          <button onClick={() => setForm({ ...VAZIO, empresa: empresaParaNovo })}
             style={{ marginLeft: "auto", background: "#091C2A", color: "#fff", border: "none", padding: "8px 18px", borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
             + Novo recebível
           </button>
@@ -269,22 +368,24 @@ export default function ContasReceber({ currentUser, empresasVisiveis }) {
       )}
 
       {/* Tabela */}
+      <VerDocumento doc={verDoc} titulo={verDoc?.cliente || verDoc?.descricao} onFechar={()=>setVerDoc(null)} />
+
       <div style={{ background: "#fff", border: "1px solid #E7DED2", borderRadius: 14, overflow: "hidden" }}>
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead>
               <tr style={{ background: "#FAF6F0" }}>
                 {[["Projeto", "left"], ["Descrição", "left"], ["Origem", "center"], ["Cliente", "left"], ["Fração", "center"],
-                  ["Valor", "right"], ["Data prevista", "center"], ["Estado", "center"], ["", "center"]].map(([h, al]) => (
+                  ["Valor", "right"], ["Data prevista", "center"], ["Estado", "center"], ["Doc.", "center"], ["", "center"]].map(([h, al]) => (
                   <th key={h} style={{ padding: "10px 12px", textAlign: al, color: "#9DA2A6", fontSize: 9, textTransform: "uppercase", fontFamily: "var(--fonte-numero)", letterSpacing: "0.06em", borderBottom: "1px solid #E7DED2", whiteSpace: "nowrap" }}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={9} style={{ padding: 40, textAlign: "center", color: "#C4C7CA" }}>A carregar…</td></tr>
+                <tr><td colSpan={10} style={{ padding: 40, textAlign: "center", color: "#C4C7CA" }}>A carregar…</td></tr>
               ) : lista.length === 0 ? (
-                <tr><td colSpan={9} style={{ padding: 40, textAlign: "center", color: "#C4C7CA" }}>Sem recebíveis registados.</td></tr>
+                <tr><td colSpan={10} style={{ padding: 40, textAlign: "center", color: "#C4C7CA" }}>Sem recebíveis registados.</td></tr>
               ) : lista.map(r => {
                 const est = ESTILO[r.status || "Previsto"];
                 return (
@@ -317,6 +418,21 @@ export default function ContasReceber({ currentUser, empresasVisiveis }) {
                       <span style={{ background: est.bg, color: est.cor, border: `1px solid ${est.borda}`, padding: "3px 10px", borderRadius: 20, fontSize: 10, fontWeight: 700 }}>
                         {r.status || "Previsto"}
                       </span>
+                    </td>
+                    {/* F2 — a fatura/recibo emitido.
+                        Só as linhas da CARTEIRA têm registo onde gravar: uma
+                        linha "FLUXO" é uma previsão do Fluxo Futuro, não existe
+                        na tabela dos recebíveis, e anexar ali escrevia num id
+                        que não existe — ou pior, no de outra coisa qualquer. */}
+                    <td style={{ padding: "10px 12px", textAlign: "center", whiteSpace: "nowrap" }}>
+                      {r._origem === "carteira" ? (
+                        <AnexoLinha registo={r} tabela="recebiveis" podeEditar={podeEditar}
+                          onVer={async (x) => setVerDoc({ ...x, fonte: await fonteDoAnexo(supabase, x) })}
+                          onGuardado={(id, campos) => updateRecebivel?.(id, campos)} />
+                      ) : (
+                        <span title="Previsão do Fluxo Futuro — o documento anexa-se quando passar a recebível"
+                          style={{ color: "#E3D9CC", fontSize: 11 }}>—</span>
+                      )}
                     </td>
                     <td style={{ padding: "10px 12px" }}>
                       {podeEditar && (

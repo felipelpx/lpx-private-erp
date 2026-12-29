@@ -5,7 +5,7 @@ import ImportarFatura from "./ImportarFatura.jsx";
 import FluxoRealizado from "./FluxoRealizado.jsx";
 import FluxoFuturo from "./FluxoFuturo.jsx";
 import ExtratosView from "./ExtratosView.jsx";
-import { useAuth, useContas, useFaturas, usePagamentosExtras, useOrcamento, useMovimentosCounts, useProfiles, useQuestionamentos, lerAnexo } from "./hooks.js";
+import { useAuth, useContas, useFaturas, usePagamentosExtras, useOrcamento, useMovimentosCounts, useProfiles, useQuestionamentos, lerAnexo, lerMovimentosParaConciliar } from "./hooks.js";
 import { supabase } from "./supabase.js";
 import { guardarAnexo, fonteDoAnexo, ehPdf, ehImagem } from "./anexos.js";
 import MigrarAnexos from "./MigrarAnexos.jsx";
@@ -24,7 +24,11 @@ import IRView from "./IRView.jsx";
 import ContasReceber from "./ContasReceber.jsx";
 import Questoes, { porLer } from "./Questoes.jsx";
 import IVAView from "./IVAView.jsx";
-import { STATUS_FATURA, STATUS_STYLES, statusFatura, faturaPaga, faturaAtrasada, faturaVencida } from "./status.js";
+import { STATUS_FATURA, STATUS_STYLES, statusFatura, faturaPaga, faturaAtrasada, faturaVencida, podeMarcarPaga, faturaTemAnexo } from "./status.js";
+import AnexoLinha from "./AnexoLinha.jsx";
+import LigarMovimento from "./LigarMovimento.jsx";
+import VerDocumento from "./VerDocumento.jsx";
+import { movimentosJaLigados } from "./conciliacao.js";
 import { ordenar, proximaOrdem, seta, TIPOS } from "./ordenarTabela.js";
 import { temFunding, pctFunding, valorFunding, ERRO_SEM_COLUNAS, faltamColunas } from "./funding.js";
 import { TAXAS_IVA, decomporPorTaxa } from "./iva.js";
@@ -605,28 +609,59 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
 
   // Marcar como paga — duas confirmações, porque mexe com dinheiro e não tem
   // desfazer imediato.
+  // F4 — marcar como paga passa por escolher o lançamento do banco.
+  //
+  // As duas caixas de "confirmas?" que aqui estavam saíram: duas perguntas
+  // seguidas são duas perguntas a que se responde que sim sem ler. A janela
+  // mostra a fatura ao lado das saídas do extrato e pede uma escolha — a
+  // mesma travagem, a fazer trabalho útil.
+  const [conciliar, setConciliar] = useState(null);   // { fatura, movimentos }
+  const jaLigados = useMemo(() => movimentosJaLigados(faturas), [faturas]);
+
   const marcarPaga = async (f) => {
     if (faturaPaga(f)) return;
-    const empNome = EMPRESAS.find(e=>e.id===f.empresa)?.nome || f.empresa || "\u2014";
-    if (!window.confirm(
-      "Marcar esta fatura como PAGA?\n\n" +
-      "Fornecedor: " + (f.fornecedor || "\u2014") + "\n" +
-      "Empresa: " + empNome + "\n" +
-      "Valor: " + fmt(f.valor) + "\n" +
-      "Vencimento: " + (f.vencimento || "\u2014")
-    )) return;
-    if (!window.confirm(
-      "Confirmas em definitivo?\n\n" +
-      fmt(f.valor) + " a " + (f.fornecedor || "\u2014") + " passa a PAGA."
-    )) return;
-    const res = await updateFatura?.(f.id, { ...f, status: "Pago" });
+    // F1 — sem documento não há pagamento. A verificação é a mesma nos quatro
+    // sítios que marcam como paga (ver podeMarcarPaga, em status.js).
+    const pode = podeMarcarPaga(f);
+    if (!pode.pode) { alert(pode.motivo + "\n\nUsa o 📎+ na linha para anexar o documento."); return; }
+    // Abre já, e a lista chega a seguir: ir buscar os movimentos antes de
+    // mostrar seja o que for deixava o botão sem reacção durante um segundo,
+    // e quem não vê nada acontecer clica outra vez.
+    setConciliar({ fatura: f, movimentos: null });
+    const movs = await lerMovimentosParaConciliar(f);
+    setConciliar(c => (c && c.fatura.id === f.id ? { ...c, movimentos: movs } : c));
+  };
+
+  const confirmarPagamento = async (movimentoId) => {
+    const f = conciliar?.fatura;
+    if (!f) return;
+    const res = await updateFatura?.(f.id, { ...f, status: "Pago", movimento_id: movimentoId || null });
     if (res?.error) { alert("Erro ao marcar como paga:\n\n" + (res.error.message || res.error)); return; }
-    if (!res?.data || res.data.length === 0) alert("Nada foi alterado (provavelmente RLS).");
+    if (!res?.data || res.data.length === 0) { alert("Nada foi alterado (provavelmente RLS)."); return; }
+    setConciliar(null);
   };
 
   const marcarPagasSelecionadas = async () => {
-    const alvo = filtered.filter(f=>mapaSelected.includes(f.id) && !faturaPaga(f));
-    if (!alvo.length) { alert("Nao ha faturas por pagar entre as selecionadas."); return; }
+    const todas = filtered.filter(f=>mapaSelected.includes(f.id) && !faturaPaga(f));
+    if (!todas.length) { alert("Nao ha faturas por pagar entre as selecionadas."); return; }
+
+    // F1 em lote. As que não têm documento ficam DE FORA, nomeadas uma a uma —
+    // um aviso genérico («algumas não podem») obrigava a procurar quais à mão
+    // numa lista de dezenas. E as outras seguem: travar as boas por causa das
+    // más dava a quem está a trabalhar um botão que nunca funciona.
+    const semDoc = todas.filter(f => !faturaTemAnexo(f));
+    const alvo = todas.filter(f => faturaTemAnexo(f));
+    if (semDoc.length) {
+      const lista = semDoc.slice(0,10).map(f=>"  · "+(f.fornecedor||"—")+" — "+fmt(f.valor)).join("\n")
+        + (semDoc.length>10 ? "\n  … e mais "+(semDoc.length-10) : "");
+      if (!alvo.length) {
+        alert("Nenhuma das selecionadas tem documento anexado:\n\n"+lista
+          +"\n\nAnexa-o com o 📎+ na linha antes de marcar como paga.");
+        return;
+      }
+      if (!window.confirm(semDoc.length+" fatura(s) ficam de fora por não terem documento anexado:\n\n"+lista
+        +"\n\nContinuar e marcar as outras "+alvo.length+"?")) return;
+    }
     const total = alvo.reduce((s,f)=>s+(f.valor||0),0);
     if (!window.confirm("Marcar " + alvo.length + " fatura(s) como PAGAS?\n\nTotal: " + fmt(total))) return;
     if (!window.confirm("Confirmas em definitivo?\n\n" + alvo.length + " fatura(s) passam a PAGA \u2014 " + fmt(total) + ".")) return;
@@ -746,7 +781,16 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
               <div style={{display:"flex",flexDirection:"column",gap:4}}><label style={{fontSize:10,color:"#9DA2A6",fontFamily: "var(--fonte-numero)",textTransform:"uppercase"}}>Valor (€)</label><input type="number" value={form.valor||""} onChange={e=>setForm(f=>({...f,valor:e.target.value}))} style={{background:"#F9F5EF",border:"1px solid #E3D9CC",borderRadius:8,padding:"9px 12px",fontSize:13,outline:"none"}}/></div>
               <div style={{display:"flex",flexDirection:"column",gap:4}}><label style={{fontSize:10,color:"#9DA2A6",fontFamily: "var(--fonte-numero)",textTransform:"uppercase"}}>Vencimento</label><input type="date" value={form.vencimento||""} onChange={e=>setForm(f=>({...f,vencimento:e.target.value}))} style={{background:"#F9F5EF",border:"1px solid #E3D9CC",borderRadius:8,padding:"9px 12px",fontSize:13,outline:"none"}}/></div>
               <div style={{display:"flex",flexDirection:"column",gap:4}}><label style={{fontSize:10,color:"#9DA2A6",fontFamily: "var(--fonte-numero)",textTransform:"uppercase"}}>Previsão de pagamento</label><input type="date" value={form.previsao_pagamento||""} onChange={e=>setForm(f=>({...f,previsao_pagamento:e.target.value}))} title="Quando tencionamos pagar — é esta data que conta no Fluxo Futuro" style={{background:"#F9F5EF",border:"1px solid #E3D9CC",borderRadius:8,padding:"9px 12px",fontSize:13,outline:"none"}}/></div>
-              <div style={{display:"flex",flexDirection:"column",gap:4}}><label style={{fontSize:10,color:"#9DA2A6",fontFamily: "var(--fonte-numero)",textTransform:"uppercase"}}>Status</label><select value={(form.status||"").startsWith("Pendente")||!form.status?"Pendente em dia":form.status} onChange={e=>setForm(f=>({...f,status:e.target.value}))} title="O atraso é calculado sozinho a partir da data" style={{background:"#F9F5EF",border:"1px solid #E3D9CC",borderRadius:8,padding:"9px 12px",fontSize:13,outline:"none"}}>{STATUS_FILTRO.map(o=><option key={o} value={o==="Pendente"?"Pendente em dia":o}>{o}</option>)}</select></div>
+              <div style={{display:"flex",flexDirection:"column",gap:4}}><label style={{fontSize:10,color:"#9DA2A6",fontFamily: "var(--fonte-numero)",textTransform:"uppercase"}}>Status</label><select value={(form.status||"").startsWith("Pendente")||!form.status?"Pendente em dia":form.status} onChange={e=>{
+                  // F1 — o quarto caminho para "Pago", e o que passa mais
+                  // despercebido: aqui não há botão nenhum a travar.
+                  const novoSt = e.target.value;
+                  if (novoSt === "Pago" && !form.anexo_ficheiro && !faturaTemAnexo(form)) {
+                    alert("Esta fatura não tem documento anexado.\n\nAnexa o PDF ou a imagem aqui em baixo antes de a marcares como paga.");
+                    return;
+                  }
+                  setForm(f=>({...f,status:novoSt}));
+                }} title="O atraso é calculado sozinho a partir da data" style={{background:"#F9F5EF",border:"1px solid #E3D9CC",borderRadius:8,padding:"9px 12px",fontSize:13,outline:"none"}}>{STATUS_FILTRO.map(o=><option key={o} value={o==="Pendente"?"Pendente em dia":o}>{o}</option>)}</select></div>
               <div style={{display:"flex",flexDirection:"column",gap:4}}><label style={{fontSize:10,color:"#9DA2A6",fontFamily: "var(--fonte-numero)",textTransform:"uppercase"}}>Data da fatura (emissão)</label><input type="date" value={form.data_fatura||""} onChange={e=>setForm(f=>({...f,data_fatura:e.target.value}))} title="A data de EMISSÃO — é esta que manda no apuramento do IVA, não o vencimento nem o pagamento" style={{background:"#F9F5EF",border:"1px solid #E3D9CC",borderRadius:8,padding:"9px 12px",fontSize:13,outline:"none"}}/></div>
 
               {/* ── IVA ─────────────────────────────────────────────────────── */}
@@ -823,37 +867,19 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
         </div>
       )}
 
-      {/* Anexo viewer */}
-      {viewAnexo&&(
-        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",zIndex:300,display:"flex",alignItems:"center",justifyContent:"center"}}
-          onClick={e=>{if(e.target===e.currentTarget)setViewAnexo(null);}}>
-          <div style={{background:"#fff",borderRadius:16,padding:20,width:"90vw",maxWidth:900,maxHeight:"90vh",display:"flex",flexDirection:"column",gap:12}}>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-              <div style={{fontSize:14,fontWeight:700,color:"#091C2A"}}>📎 {viewAnexo.anexo_nome}</div>
-              <div style={{display:"flex",gap:8}}>
-                <a href={viewAnexo.fonte} download={viewAnexo.anexo_nome} target="_blank" rel="noreferrer" style={{background:"#091C2A",color:"#fff",padding:"6px 14px",borderRadius:7,fontSize:12,textDecoration:"none",fontWeight:600}}>⬇ Download</a>
-                <button onClick={()=>setViewAnexo(null)} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:"#9DA2A6"}}>✕</button>
-              </div>
-            </div>
-            {/* O tipo sai do NOME do ficheiro. Olhar para o princípio dos
-                bytes ("data:application/pdf…") deixou de servir: um anexo no
-                balde chega como "https://…", e todos os PDFs migrados iriam
-                parar dentro de um <img>, a mostrar um ícone partido. */}
-            {!viewAnexo.fonte?
-              <div style={{padding:"40px 20px",textAlign:"center",color:"#7E8388",fontSize:13}}>
-                Não foi possível abrir este anexo.
-              </div>:
-             ehPdf(viewAnexo.anexo_nome,viewAnexo.fonte)?
-              <iframe src={viewAnexo.fonte} style={{flex:1,minHeight:"70vh",border:"none",borderRadius:8}}/>:
-             ehImagem(viewAnexo.anexo_nome,viewAnexo.fonte)?
-              <img src={viewAnexo.fonte} alt="Fatura" style={{maxHeight:"75vh",objectFit:"contain",borderRadius:8}}/>:
-              <div style={{padding:"40px 20px",textAlign:"center",color:"#7E8388",fontSize:13}}>
-                {viewAnexo.anexo_nome} — usa o Download para abrir.
-              </div>
-            }
-          </div>
-        </div>
-      )}
+      {/* F4 — escolher o lançamento do banco ao marcar como paga */}
+      <LigarMovimento
+        aberto={!!conciliar}
+        fatura={conciliar?.fatura}
+        movimentos={conciliar?.movimentos || []}
+        jaLigados={jaLigados}
+        onFechar={()=>setConciliar(null)}
+        onConfirmar={confirmarPagamento} />
+
+      {/* O visor é o mesmo do Contas a Receber e dos mapas (VerDocumento):
+          três cópias eram três sítios para corrigir a mesma coisa. */}
+      <VerDocumento doc={viewAnexo} titulo={viewAnexo?.fornecedor} onFechar={()=>setViewAnexo(null)} />
+
       {/* A leitura falhou: dizê-lo, em vez de deixar o ecrã parecer uma base
           de dados vazia. O motivo vem do PostgREST e é o que interessa para
           perceber se é uma permissão, uma coluna que mudou, ou a rede. */}
@@ -977,19 +1003,41 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
                       title={f.previsao_pagamento?"Data em que tencionamos pagar — é esta que conta no Fluxo Futuro":"Sem previsão: o fluxo usa o vencimento"}>
                       {f.previsao_pagamento?fmtDate(f.previsao_pagamento):"—"}
                     </td>
-                    <td style={{padding:"11px 14px"}}><StatusPill status={statusFatura(f)}/></td>
+                    <td style={{padding:"11px 14px",whiteSpace:"nowrap"}}>
+                      <StatusPill status={statusFatura(f)}/>
+                      {/* F4 — paga mas sem lançamento do banco. É isto que
+                          distingue "já saiu do banco" de "demos por paga". */}
+                      {faturaPaga(f) && !f.movimento_id &&
+                        <span title="Paga, mas ainda não ligada a um lançamento do extrato"
+                          style={{marginLeft:5,fontSize:9.5,color:"#A8762F",background:"#FDF4E8",
+                                  border:"1px solid #EFD9B5",borderRadius:999,padding:"1px 6px",
+                                  fontFamily:"var(--fonte-numero)"}}>por conciliar</span>}
+                      {faturaPaga(f) && f.movimento_id &&
+                        <span title="Conciliada com o extrato" style={{marginLeft:5,fontSize:10,color:"#1B6A49"}}>⇄</span>}
+                    </td>
                     {/* Cortada na tabela, inteira ao passar o rato — ver src/CelulaObs.jsx */}
                     <td style={{padding:"11px 14px",maxWidth:100}}><CelulaObs texto={f.obs} /></td>
                     <td style={{padding:"11px 14px"}}>
                       <div style={{display:"flex",gap:4}}>
-                        {f.anexo_nome&&<button onClick={async()=>{
-                        // `fonte` é o que serve num <iframe>, num <img> e num
-                        // <a download>, venha o anexo do balde ou da coluna
-                        // antiga. Quem mostra não tem de saber de onde veio.
-                        const comB64 = f.anexo_caminho ? f : {...f, anexo_b64: await lerAnexo(f.id)};
-                        setViewAnexo({...comB64, fonte: await fonteDoAnexo(supabase, comB64)});
-                      }} title="Ver fatura" style={{background:"#EDF1F5",border:"none",color:"#2C4A63",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer"}}>📎</button>}
-                        {canEdit&&!rejeitada&&!faturaPaga(f)&&<button onClick={()=>marcarPaga(f)} title="Marcar como paga" style={{background:"#EFF5F1",border:"1px solid #C9E3D5",color:"#1F7A54",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer",fontWeight:700}}>✓€</button>}
+                        <AnexoLinha registo={f} tabela="faturas" podeEditar={canEdit}
+                          onVer={async(fx)=>{
+                            // `fonte` é o que serve num <iframe>, num <img> e num
+                            // <a download>, venha o anexo do balde ou da coluna antiga.
+                            const comB64 = fx.anexo_caminho ? fx : {...fx, anexo_b64: await lerAnexo(fx.id)};
+                            setViewAnexo({...comB64, fonte: await fonteDoAnexo(supabase, comB64)});
+                          }}
+                          onGuardado={(id, campos)=>updateFatura?.(id, campos)} />
+                        {canEdit&&!rejeitada&&!faturaPaga(f)&&(()=>{
+                          // Em vez de esconder o botão quando falta o documento,
+                          // mostra-se apagado e com o motivo: escondido, quem o
+                          // procurasse ficaria a pensar que o ERP tinha avariado.
+                          const podeP = podeMarcarPaga(f);
+                          return <button onClick={()=>marcarPaga(f)}
+                            title={podeP.pode ? "Marcar como paga" : podeP.motivo}
+                            style={{background:podeP.pode?"#EFF5F1":"#F5F2EE",border:"1px solid "+(podeP.pode?"#C9E3D5":"#E7DED2"),
+                                    color:podeP.pode?"#1F7A54":"#B2B6B9",padding:"4px 9px",borderRadius:6,fontSize:11,
+                                    cursor:podeP.pode?"pointer":"not-allowed",fontWeight:700}}>✓€</button>;
+                        })()}
                         {canEdit&&<button onClick={async()=>{setForm({...f,valor:String(f.valor),anexo_nome:f.anexo_nome||"",anexo_b64:f.anexo_nome?await lerAnexo(f.id):""});setEditId(f.id);setShowForm(true);}} style={{background:"#EDF1F5",border:"none",color:"#2C4A63",padding:"4px 9px",borderRadius:6,fontSize:11,cursor:"pointer"}}>✎</button>}
                         {canEdit&&<button onClick={async ()=>{
                           if (!window.confirm(`Eliminar fatura "${f.fatura || f.id}" (${f.fornecedor || ''})?\nEsta acção não pode ser desfeita.`)) return;
