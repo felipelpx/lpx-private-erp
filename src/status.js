@@ -100,3 +100,46 @@ export const faturaVencida = (f, hoje = hojeISO()) => {
 };
 
 export const faturaBloqueada = (f) => statusFatura(f) === "Pagamento bloqueado";
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * F1 — NÃO SE PAGA O QUE NÃO TEM FATURA
+ *
+ * A regra da Juliana: «não é possível marcar como Pago sem fatura anexada».
+ *
+ * Mora aqui, e não em cada botão, porque há QUATRO sítios que põem uma fatura
+ * em Pago — o botão de uma, o botão das selecionadas, o Fluxo Futuro e o
+ * próprio seletor do formulário. Uma regra escrita quatro vezes é uma regra
+ * com três buracos à espera: basta alguém acrescentar um quinto caminho, ou
+ * corrigir três dos quatro.
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/**
+ * Esta fatura tem ficheiro?
+ *
+ * ATENÇÃO à listagem: o Contas a Pagar lê a vista `faturas_lista`, que NÃO
+ * traz o `anexo_b64` (foi assim que se resolveu o ecrã em branco). Uma fatura
+ * antiga, ainda não migrada, chega ali com `anexo_nome` preenchido e mais
+ * nada. Se esta pergunta olhasse para os bytes, todas as faturas antigas
+ * passariam por «sem anexo» e ninguém conseguia marcar nada como pago.
+ *
+ * Por isso a pergunta é feita pelo que a listagem traz: o nome ou o caminho.
+ */
+export const faturaTemAnexo = (f) =>
+  !!(f && (String(f.anexo_caminho || "") || String(f.anexo_nome || "")));
+
+/**
+ * Pode esta fatura passar a Pago? Devolve o motivo quando não pode, para quem
+ * chama o poder DIZER — um botão que não faz nada e não explica porquê é pior
+ * que um botão que falha.
+ *
+ * A regra vale para a PASSAGEM, não para o estado: uma fatura que já está em
+ * Pago sem anexo (há-as, de antes desta regra) fica como está. Aplicar isto ao
+ * que já lá está não corrigia nada e punha meio Contas a Pagar em erro.
+ */
+export function podeMarcarPaga(f) {
+  if (!f) return { pode: false, motivo: "Fatura inexistente." };
+  if (faturaPaga(f)) return { pode: true };          // já está; não é passagem
+  if (!faturaTemAnexo(f))
+    return { pode: false, motivo: "Esta fatura não tem o documento anexado. Anexa-o antes de a marcares como paga." };
+  return { pode: true };
+}
