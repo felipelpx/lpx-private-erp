@@ -100,7 +100,21 @@ export default function FluxoFuturo({ faturas: faturasTodas, faturasLoading, pag
     return [{ id: "all", nome: "Todos os Projetos", saldo: total }, ...base];
   }, [EMPRESAS, caixaUnico, saldosAtuais]);
 
-  const [empresa, setEmpresa] = useState("all");
+  // FF1 · Vários projetos ao mesmo tempo. O CONJUNTO é a fonte da verdade;
+  // vazio quer dizer todos. (Pedido da Juliana, 17/12/2026.)
+  //
+  // Há partes do ecrã que só fazem sentido com UM projeto — o plano de obra, o
+  // saldo de uma conta, a empresa que uma previsão nova recebe. Essas usam o
+  // `empresa` derivado aqui: é o projeto escolhido quando há exactamente um, e
+  // "all" quando há zero ou vários. Assim o comportamento com um projeto é
+  // exactamente o de antes, e com vários é o de «Todos os Projetos».
+  const [empSel, setEmpSel] = useState(() => new Set());
+  const [painelEmp, setPainelEmp] = useState(false);
+  const [pesqEmp, setPesqEmp] = useState("");
+  const empresa = empSel.size === 1 ? [...empSel][0] : "all";
+  const setEmpresa = (id) => setEmpSel(id === "all" ? new Set() : new Set([id]));
+  // O filtro a sério: é este que a matriz, os cartões e as vencidas usam.
+  const pertenceAoFiltro = (e) => empSel.size === 0 || empSel.has(e);
   // Real = tem fatura emitida (ou recebível contratado). Previsto = estimativa
   // lançada à mão que ainda não tem documento.
   const [natureza, setNatureza] = useState("todos");   // todos | real | previsto
@@ -528,9 +542,10 @@ export default function FluxoFuturo({ faturas: faturasTodas, faturasLoading, pag
   }), [faturas, pagamentosExtras]);
 
   const empObj = EMPRESAS_CAIXA.find(e => e.id === empresa) || EMPRESAS_CAIXA[0];
-  const saldoAtual = empresa === "all"
-    ? EMPRESAS_CAIXA.filter(e => e.id !== "all").reduce((s, e) => s + e.saldo, 0)
-    : empObj.saldo;
+  // Soma o saldo dos projetos escolhidos — com nenhum escolhido, soma todos.
+  const saldoAtual = EMPRESAS_CAIXA
+    .filter(e => e.id !== "all" && pertenceAoFiltro(e.id))
+    .reduce((s, e) => s + e.saldo, 0);
 
   // ── A grelha de meses ────────────────────────────────────────────────────
   // Construída em src/fluxoMeses.js, que é o MESMO construtor que o Investor
@@ -545,7 +560,7 @@ export default function FluxoFuturo({ faturas: faturasTodas, faturasLoading, pag
   const { meses, vencidas, mesesComSaldo } = useMemo(
     () => construirMesesDoFluxo({
       faturas, pagamentosExtras, vendas, fracoes, recebiveis, recorrentes,
-      pertence: (e) => empresa === "all" || e === empresa,
+      pertence: pertenceAoFiltro,
       projetoEmpresa: PROJETO_EMPRESA_MAP,
       natureza, saldoAtual, hoje,
     }),
@@ -765,27 +780,85 @@ export default function FluxoFuturo({ faturas: faturasTodas, faturasLoading, pag
                           textTransform: "uppercase", letterSpacing: "0.06em" }}>
             Projeto
           </label>
-          <select value={empresa} onChange={e => setEmpresa(e.target.value)}
-            title="O projeto que o fluxo mostra"
-            style={{ background: "#fff", border: "1px solid #D8CCBB", borderRadius: 8,
-                     padding: "7px 12px", fontSize: 12.5, fontWeight: 700, color: "#091C2A",
-                     outline: "none", minWidth: 280, fontFamily: "inherit", cursor: "pointer" }}>
-            {EMPRESAS_CAIXA.filter(e => e.id === "all").map(e => (
-              <option key={e.id} value={e.id}>{e.nome} — {fmt(e.saldo)}</option>
-            ))}
-            {GRUPOS.filter(g => EMPRESAS_CAIXA.some(e => e.id !== "all"
-                && EMPRESAS_TODAS.find(x => x.id === e.id)?.grupo === g)).map(g => (
-              <optgroup key={g} label={GRUPOS_INFO[g]?.nome || g}>
-                {EMPRESAS_CAIXA.filter(e => e.id !== "all"
-                    && EMPRESAS_TODAS.find(x => x.id === e.id)?.grupo === g)
-                  .map(e => <option key={e.id} value={e.id}>{e.nome} — {fmt(e.saldo)}</option>)}
-              </optgroup>
-            ))}
-            {/* As que não estão em grupo nenhum não podem desaparecer da lista. */}
-            {EMPRESAS_CAIXA.filter(e => e.id !== "all"
-                && !GRUPOS.includes(EMPRESAS_TODAS.find(x => x.id === e.id)?.grupo))
-              .map(e => <option key={e.id} value={e.id}>{e.nome} — {fmt(e.saldo)}</option>)}
-          </select>
+          <div style={{ position: "relative" }}>
+            <button onClick={() => setPainelEmp(v => !v)} title="Escolher projetos"
+              style={{ background: "#fff", border: "1px solid #D8CCBB", borderRadius: 8,
+                       padding: "7px 12px", fontSize: 12.5, fontWeight: 700, color: "#091C2A",
+                       outline: "none", minWidth: 280, textAlign: "left", cursor: "pointer" }}>
+              {empSel.size === 0 ? `Todos os Projetos — ${fmt(saldoAtual)}`
+                : empSel.size === 1
+                  ? `${EMPRESAS_CAIXA.find(e => e.id === [...empSel][0])?.nome || "1 projeto"} — ${fmt(saldoAtual)}`
+                  : `${empSel.size} projetos — ${fmt(saldoAtual)}`} ▾
+            </button>
+            {painelEmp && (
+              <>
+                <div onClick={() => setPainelEmp(false)}
+                  style={{ position: "fixed", inset: 0, zIndex: 40 }} />
+                <div style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, zIndex: 41,
+                              background: "#fff", border: "1px solid #D8CCBB", borderRadius: 10,
+                              boxShadow: "0 12px 34px rgba(9,28,42,0.18)", width: 360,
+                              maxHeight: 440, display: "flex", flexDirection: "column" }}>
+                  <div style={{ padding: 10, borderBottom: "1px solid #F1E9DE" }}>
+                    <input autoFocus value={pesqEmp} onChange={e => setPesqEmp(e.target.value)}
+                      placeholder="Pesquisar projeto…"
+                      style={{ width: "100%", boxSizing: "border-box", border: "1px solid #E7DED2",
+                               borderRadius: 8, padding: "7px 10px", fontSize: 12, outline: "none" }} />
+                    <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
+                      <button onClick={() => setEmpSel(new Set())}
+                        style={{ background: "none", border: "none", color: "#8C6E43", fontSize: 11,
+                                 cursor: "pointer", textDecoration: "underline", padding: 0 }}>todos</button>
+                      {GRUPOS.map(g => (
+                        <button key={g} onClick={() => setEmpSel(new Set(
+                          EMPRESAS_CAIXA.filter(e => e.id !== "all"
+                            && EMPRESAS_TODAS.find(x => x.id === e.id)?.grupo === g).map(e => e.id)))}
+                          title={`Só os projetos do grupo ${GRUPOS_INFO[g]?.nome || g}`}
+                          style={{ background: "none", border: "none", color: "#8C6E43", fontSize: 11,
+                                   cursor: "pointer", textDecoration: "underline", padding: 0 }}>
+                          só {GRUPOS_INFO[g]?.nome || g}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ overflowY: "auto", padding: "4px 0" }}>
+                    {[...GRUPOS, null].map(g => {
+                      const doGrupo = EMPRESAS_CAIXA.filter(e => e.id !== "all" && (g === null
+                        ? !GRUPOS.includes(EMPRESAS_TODAS.find(x => x.id === e.id)?.grupo)
+                        : EMPRESAS_TODAS.find(x => x.id === e.id)?.grupo === g));
+                      const visiveis = doGrupo.filter(e =>
+                        !pesqEmp || e.nome.toLowerCase().includes(pesqEmp.toLowerCase()));
+                      if (!visiveis.length) return null;
+                      return (
+                        <div key={g || "sem-grupo"}>
+                          <div style={{ fontSize: 9.5, color: "#9DA2A6", textTransform: "uppercase",
+                                        letterSpacing: "0.08em", padding: "7px 12px 3px",
+                                        fontFamily: "var(--fonte-numero)" }}>
+                            {g === null ? "Outros" : (GRUPOS_INFO[g]?.nome || g)}
+                          </div>
+                          {visiveis.map(e => (
+                            <div key={e.id} style={{ display: "flex", alignItems: "center", gap: 8,
+                                                     padding: "5px 12px", fontSize: 12.5 }}>
+                              <input type="checkbox" id={`ff_${e.id}`} checked={empSel.has(e.id)}
+                                onChange={() => setEmpSel(a => { const n = new Set(a);
+                                  n.has(e.id) ? n.delete(e.id) : n.add(e.id); return n; })}
+                                style={{ cursor: "pointer" }} />
+                              <label htmlFor={`ff_${e.id}`}
+                                style={{ cursor: "pointer", flex: 1, color: "#23292D" }}>{e.nome}</label>
+                              <span style={{ fontFamily: "var(--fonte-numero)", fontSize: 11,
+                                             color: "#6E7378" }}>{fmt(e.saldo)}</span>
+                              <button onClick={() => { setEmpSel(new Set([e.id])); setPainelEmp(false); }}
+                                title="Ver só este projeto"
+                                style={{ background: "none", border: "none", color: "#8C6E43",
+                                         fontSize: 10, cursor: "pointer" }}>só este</button>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {[["matriz", "Matriz"], ["mensal", "Mensal"], ["anual", "Anual"]].map(([v, lbl]) => (

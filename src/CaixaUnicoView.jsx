@@ -248,6 +248,14 @@ export default function CaixaUnicoView({ currentUser, empresasVisiveis = [] }) {
 
   const lista = useMemo(() => {
     const procura = semAcento(f.procura).trim();
+    // "1.234,56" e "1234.56" têm de dar o mesmo. Vazio é «sem limite».
+    const lerVal = (x) => {
+      const t = String(x ?? "").replace(/[^\d,.-]/g, "");
+      if (!t) return null;
+      const n = parseFloat(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t);
+      return Number.isFinite(n) ? Math.abs(n) : null;
+    };
+    const vMin = lerVal(f.valMin), vMax = lerVal(f.valMax);
     return todos.filter(m => {
       if (f.empresa && m.empresa_id !== f.empresa) return false;
       if (f.banco && m.banco !== f.banco) return false;
@@ -261,6 +269,13 @@ export default function CaixaUnicoView({ currentUser, empresasVisiveis = [] }) {
       if (f.ate && d > f.ate) return false;
       if (f.sinal === "entradas" && !(m.valor > 0)) return false;
       if (f.sinal === "saidas" && !(m.valor < 0)) return false;
+      if (vMin != null || vMax != null) {
+        const v = Math.abs(Number(m.valor) || 0);
+        // Meio cêntimo de tolerância: escrever 1845 tem de encontrar
+        // 1.845,00, e a vírgula flutuante não pode ficar pelo caminho.
+        if (vMin != null && v < vMin - 0.005) return false;
+        if (vMax != null && v > vMax + 0.005) return false;
+      }
       if (procura) {
         const alvo = semAcento(`${m.movimento} ${m.detalhes} ${m.categoria} ${m.subcategoria}`);
         if (!alvo.includes(procura)) return false;
@@ -372,6 +387,20 @@ export default function CaixaUnicoView({ currentUser, empresasVisiveis = [] }) {
           <div>
             <Rotulo>Data até</Rotulo>
             <input type="date" value={f.ate} onChange={e => muda("ate")(e.target.value)} style={campo} />
+          </div>
+          {/* C1 · Valor. Pôr o mesmo número nos dois campos procura o valor
+              exacto; só um deles é «a partir de» ou «até». */}
+          <div>
+            <Rotulo>Valor de</Rotulo>
+            <input value={f.valMin} onChange={e => muda("valMin")(e.target.value)}
+              placeholder="ex.: 1.845" inputMode="decimal"
+              style={{ ...campo, fontFamily: "var(--fonte-numero)" }} />
+          </div>
+          <div>
+            <Rotulo>Valor até</Rotulo>
+            <input value={f.valMax} onChange={e => muda("valMax")(e.target.value)}
+              placeholder="deixa igual p/ exacto" inputMode="decimal"
+              style={{ ...campo, fontFamily: "var(--fonte-numero)" }} />
           </div>
         </div>
 
@@ -521,7 +550,11 @@ export default function CaixaUnicoView({ currentUser, empresasVisiveis = [] }) {
 
 function vazio() {
   return { empresa: "", banco: "", categoria: [], subcategoria: [],
-           ano: [], mes: [], de: "", ate: "", procura: "", sinal: "todos" };
+           ano: [], mes: [], de: "", ate: "", procura: "", sinal: "todos",
+           // C1 · valor: exacto, ou um intervalo. Compara-se o valor ABSOLUTO,
+           // senão procurar 1.845 não encontrava uma saída de -1.845 — e é
+           // quase sempre uma saída que se anda a procurar.
+           valMin: "", valMax: "" };
 }
 
 // Os filtros guardados antes de isto aceitar várias escolhas traziam uma string

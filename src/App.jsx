@@ -23,6 +23,7 @@ import ContasReceber from "./ContasReceber.jsx";
 import Questoes, { porLer } from "./Questoes.jsx";
 import IVAView from "./IVAView.jsx";
 import { STATUS_FATURA, STATUS_STYLES, statusFatura, faturaPaga, faturaAtrasada, faturaVencida } from "./status.js";
+import { ordenar, proximaOrdem, seta, TIPOS } from "./ordenarTabela.js";
 import { temFunding, pctFunding, valorFunding, ERRO_SEM_COLUNAS, faltamColunas } from "./funding.js";
 import { TAXAS_IVA, decomporPorTaxa } from "./iva.js";
 import FiltroMulti from "./FiltroMulti.jsx";
@@ -400,6 +401,9 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
   // combina-se com ele: «Vencidas» + «Pagamento bloqueado» dá as bloqueadas
   // que já deviam ter sido pagas.
   const [soVencidas,setSoVencidas]=useState(false);
+  // P2 · Ordenação pelo cabeçalho. Sem coluna escolhida fica a ordem natural
+  // da lista (a mais recente primeiro), que é como estava.
+  const [ordem,setOrdem]=useState({ coluna:null, desc:false });
   const [mapaSelected,setMapaSelected]=useState([]);
   const [viewAnexo,setViewAnexo]=useState(null);
   const [showMapa,setShowMapa]=useState(false);
@@ -439,6 +443,24 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
     (fFornec===""||(f.fornecedor||"").toLowerCase().includes(fFornec.toLowerCase())) &&
     (!soVencidas || faturaVencida(f))
   );
+  // P2 · O que cada coluna é, para se ordenar pelo valor certo e não pelo
+  // texto que aparece no ecrã. O «Status» ordena pelo estado CALCULADO
+  // (statusFatura), não pelo que está gravado, para "Pendente atrasado"
+  // aparecer onde a pessoa o vê.
+  const COLUNAS_FATURAS = {
+    "Empresa":    { tipo: TIPOS.texto,  valor: f => EMPRESAS.find(e=>e.id===f.empresa)?.nome || f.empresa },
+    "Projeto":    { tipo: TIPOS.texto,  valor: f => f.projeto },
+    "Fatura":     { tipo: TIPOS.texto,  valor: f => f.fatura },
+    "Fornecedor": { tipo: TIPOS.texto,  valor: f => f.fornecedor },
+    "Categoria":  { tipo: TIPOS.texto,  valor: f => f.categoria },
+    "Valor":      { tipo: TIPOS.numero, valor: f => f.valor },
+    "Vencimento": { tipo: TIPOS.data,   valor: f => f.vencimento },
+    "Prev. pagto":{ tipo: TIPOS.data,   valor: f => f.previsao_pagamento },
+    "Status":     { tipo: TIPOS.texto,  valor: f => statusFatura(f) },
+  };
+  const filtradasOrdenadas = useMemo(
+    () => ordenar(filtered, ordem, COLUNAS_FATURAS), [filtered, ordem]);   // eslint-disable-line
+
   // Sugestões únicas de fornecedores para o datalist
   const fornecedoresUnicos=[...new Set(faturas.map(f=>f.fornecedor).filter(Boolean))].sort();
   const kpis={
@@ -850,14 +872,26 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
           <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
             <thead>
               <tr style={{background:"#FAF6F0"}}>
-                {["","Empresa","Projeto","Fatura","Fornecedor","Categoria","Valor","🏦","Vencimento","Prev. pagto","Status","Obs.",""].map(h=>(
-                  <th key={h} style={{padding:"10px 14px",textAlign:"left",color:"#9DA2A6",fontSize:10,letterSpacing:"0.08em",textTransform:"uppercase",fontFamily: "var(--fonte-numero)",borderBottom:"1px solid #E7DED2",whiteSpace:"nowrap"}}>{h}</th>
-                ))}
+                {["","Empresa","Projeto","Fatura","Fornecedor","Categoria","Valor","🏦","Vencimento","Prev. pagto","Status","Obs.",""].map((h,i)=>{
+                  const ordenavel = !!COLUNAS_FATURAS[h];
+                  return (
+                  <th key={h+i} onClick={ordenavel ? ()=>setOrdem(o=>proximaOrdem(o,h)) : undefined}
+                    title={ordenavel ? "Ordenar por esta coluna" : undefined}
+                    style={{padding:"10px 14px",textAlign:"left",
+                            color: ordem.coluna===h ? "#091C2A" : "#9DA2A6",
+                            fontSize:10,letterSpacing:"0.08em",textTransform:"uppercase",
+                            fontFamily:"var(--fonte-numero)",borderBottom:"1px solid #E7DED2",
+                            whiteSpace:"nowrap", cursor: ordenavel ? "pointer" : "default",
+                            userSelect:"none",
+                            fontWeight: ordem.coluna===h ? 700 : 600}}>
+                    {h}{seta(ordem,h)}
+                  </th>);
+                })}
               </tr>
             </thead>
             <tbody>
               {filtered.length===0&&<tr><td colSpan={13} style={{textAlign:"center",padding:32,color:"#C4C7CA"}}>Nenhuma fatura encontrada</td></tr>}
-              {filtered.map(f=>{
+              {filtradasOrdenadas.map(f=>{
                 const emp=EMPRESAS.find(e=>e.id===f.empresa);
                 const vencida=faturaAtrasada(f);
                 const rejeitada=statusFatura(f)==="Pagamento bloqueado";
