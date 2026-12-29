@@ -15,14 +15,14 @@ import { conferirRateio, rateioParaGravar, temRateio, partesDaFatura } from "./r
 import { escreverTolerante, semCaracteresInvalidos } from "./escrita.js";
 import { categoriasDeFatura } from "./rubricas.js";
 import { usaSubcategoria, subcategoriasDa, comOValorAtual } from "./categoriasEmpresa.js";
-import { EMPRESAS as EMPRESAS_ALL, BANCO_COLORS as BANCO_COLORS_CFG, GRUPOS, GRUPOS_INFO } from "./empresas.js";
+import { EMPRESAS as EMPRESAS_ALL, BANCO_COLORS as BANCO_COLORS_CFG, GRUPOS, GRUPOS_INFO, rotuloBanco } from "./empresas.js";
 const EMPRESAS = EMPRESAS_ALL;
 import FotosView from "./FotosView.jsx";
 import IRView from "./IRView.jsx";
 import ContasReceber from "./ContasReceber.jsx";
 import Questoes, { porLer } from "./Questoes.jsx";
 import IVAView from "./IVAView.jsx";
-import { STATUS_FATURA, STATUS_STYLES, statusFatura, faturaPaga, faturaAtrasada } from "./status.js";
+import { STATUS_FATURA, STATUS_STYLES, statusFatura, faturaPaga, faturaAtrasada, faturaVencida } from "./status.js";
 import { temFunding, pctFunding, valorFunding, ERRO_SEM_COLUNAS, faltamColunas } from "./funding.js";
 import { TAXAS_IVA, decomporPorTaxa } from "./iva.js";
 import FiltroMulti from "./FiltroMulti.jsx";
@@ -324,7 +324,7 @@ function SaldosView({extrato, caixaUnico}) {
               style={{background:activeConta?.id===conta.id?"#EDF1F5":"#FBF7F1",border:activeConta?.id===conta.id?"2px solid #2C4A63":"1px solid #E7DED2",borderRadius:10,padding:"12px 16px",cursor:"pointer",marginBottom:8,transition:"all 0.15s"}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                 <div>
-                  <div style={{marginBottom:4}}><BancoChip banco={conta.banco}/></div>
+                  <div style={{marginBottom:4}}><BancoChip banco={rotuloBanco(conta.banco)}/></div>
                   <div style={{fontSize:11,color:"#B2B6B9",fontFamily: "var(--fonte-numero)"}}>{conta.iban}</div>
                   <div style={{fontSize:12,color:"#4A5055",marginTop:3}}>Saldo: <strong style={{color:getContaSaldo(activeEmp,conta)<0?"#A93226":"#091C2A"}}>{fmt(getContaSaldo(activeEmp,conta))}</strong></div>
                 </div>
@@ -337,7 +337,7 @@ function SaldosView({extrato, caixaUnico}) {
             <div style={{background:"#FAF6F0",borderRadius:12,padding:20,marginTop:10}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
                 <div>
-                  <div style={{fontSize:13,fontWeight:700,color:"#091C2A"}}>Movimentos — {activeConta.banco}</div>
+                  <div style={{fontSize:13,fontWeight:700,color:"#091C2A"}}>Movimentos — {rotuloBanco(activeConta.banco)}</div>
                   <div style={{fontSize:11,color:"#9DA2A6",fontFamily: "var(--fonte-numero)",marginTop:2}}>{activeConta.iban}</div>
                 </div>
                 <button onClick={()=>setActiveConta(null)} style={{background:"none",border:"none",color:"#B2B6B9",cursor:"pointer",fontSize:16}}>✕</button>
@@ -395,6 +395,11 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
   },[EMPRESAS]);
 
   const [fFornec,setFFornec]=useState("");
+  // «Vencidas» não é um estado guardado na fatura — é uma condição (previsão
+  // de pagamento passada e por pagar). Por isso vive à parte do fStatus, e
+  // combina-se com ele: «Vencidas» + «Pagamento bloqueado» dá as bloqueadas
+  // que já deviam ter sido pagas.
+  const [soVencidas,setSoVencidas]=useState(false);
   const [mapaSelected,setMapaSelected]=useState([]);
   const [viewAnexo,setViewAnexo]=useState(null);
   const [showMapa,setShowMapa]=useState(false);
@@ -431,23 +436,26 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
     // sabe disso é o comparaStatus, para a regra viver num sítio só.
     passaNoFiltro(fStatus,statusFatura(f),comparaStatus) &&
     passaNoFiltro(fEmps,f.empresa) &&
-    (fFornec===""||(f.fornecedor||"").toLowerCase().includes(fFornec.toLowerCase()))
+    (fFornec===""||(f.fornecedor||"").toLowerCase().includes(fFornec.toLowerCase())) &&
+    (!soVencidas || faturaVencida(f))
   );
   // Sugestões únicas de fornecedores para o datalist
   const fornecedoresUnicos=[...new Set(faturas.map(f=>f.fornecedor).filter(Boolean))].sort();
   const kpis={
     pendente:faturas.filter(f=>!faturaPaga(f)).reduce((s,f)=>s+f.valor,0),
-    vencida:faturas.filter(f=>faturaAtrasada(f)).reduce((s,f)=>s+f.valor,0),
+    // Mesma função que o filtro «Vencidas» usa — é isso que faz o cartão
+    // somar exactamente o que a lista mostra.
+    vencida:faturas.filter(f=>faturaVencida(f)).reduce((s,f)=>s+f.valor,0),
     paga:faturas.filter(f=>faturaPaga(f)).reduce((s,f)=>s+f.valor,0),
   };
 
   // Subtotal do que está filtrado no ecrã (só aparece quando há filtro ativo)
-  const haFiltro = fStatus.length>0 || fEmps.length>0 || fFornec!=="";
+  const haFiltro = fStatus.length>0 || fEmps.length>0 || fFornec!=="" || soVencidas;
   const sub = {
     n: filtered.length,
     total: filtered.reduce((s,f)=>s+(f.valor||0),0),
     porPagar: filtered.filter(f=>!faturaPaga(f)).reduce((s,f)=>s+(f.valor||0),0),
-    vencido: filtered.filter(f=>faturaAtrasada(f)).reduce((s,f)=>s+(f.valor||0),0),
+    vencido: filtered.filter(f=>faturaVencida(f)).reduce((s,f)=>s+(f.valor||0),0),
     paga: filtered.filter(f=>faturaPaga(f)).reduce((s,f)=>s+(f.valor||0),0),
   };
 
@@ -602,9 +610,9 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
           {/* Os estados: botões que LIGAM E DESLIGAM, em vez de um de cada
               vez. "Todos" não é um estado — é limpar a escolha, e por isso
               acende quando não há nenhuma. */}
-          <button onClick={()=>setFStatus([])}
+          <button onClick={()=>{setFStatus([]);setSoVencidas(false);}}
             title="Sem filtro de estado"
-            style={{background:fStatus.length===0?"#091C2A":"#E7DED2",color:fStatus.length===0?"#fff":"#5C6166",border:"none",padding:"6px 14px",borderRadius:20,fontSize:12,cursor:"pointer"}}>
+            style={{background:fStatus.length===0&&!soVencidas?"#091C2A":"#E7DED2",color:fStatus.length===0&&!soVencidas?"#fff":"#5C6166",border:"none",padding:"6px 14px",borderRadius:20,fontSize:12,cursor:"pointer"}}>
             Todos
           </button>
           {STATUS_FILTRO.map(s=>{
@@ -617,6 +625,14 @@ export function ContasPagar({canEdit, faturas: faturasTodas, setFaturas, addFatu
               </button>
             );
           })}
+          <button onClick={()=>setSoVencidas(v=>!v)}
+            title={soVencidas
+              ? "A mostrar só as vencidas — clica para tirar"
+              : "Previsão de pagamento anterior a hoje e ainda por pagar"}
+            style={{background:soVencidas?"#A93226":"#E7DED2",color:soVencidas?"#fff":"#5C6166",
+                    border:"none",padding:"6px 14px",borderRadius:20,fontSize:12,cursor:"pointer"}}>
+            {soVencidas?"✓ ":""}Vencidas
+          </button>
 
           {/* Os projetos: tantos quantos se quiser. A caixa «ver todas» que
               estava aqui era uma maneira pobre de dizer "nenhum escolhido" —

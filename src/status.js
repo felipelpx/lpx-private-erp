@@ -68,4 +68,35 @@ export const faturaEmAberto = (f) => !faturaPaga(f);
 
 export const faturaAtrasada = (f) => statusFatura(f) === "Pendente atrasado";
 
+/**
+ * VENCIDA, na definição que a Juliana pediu (P1, 17/12/2026):
+ *
+ *     previsão de pagamento anterior a hoje  E  status diferente de Pago.
+ *
+ * Difere em duas coisas do `faturaAtrasada` que já cá estava, e as duas são
+ * de propósito:
+ *
+ * 1. Olha SÓ para `previsao_pagamento`. O `statusFatura` cai para o
+ *    `vencimento` da fatura quando não há previsão — e o pedido diz, com
+ *    todas as letras, para não usar a data da fatura nem o vencimento dela.
+ *    Uma fatura sem previsão de pagamento não está vencida: está por marcar.
+ *
+ * 2. Conta qualquer status menos Pago. O `statusFatura` só promove a
+ *    "Pendente atrasado" o que já estava "Pendente em dia", por isso uma
+ *    fatura bloqueada com a previsão passada não aparecia em lado nenhum.
+ *
+ * Fica à parte do `statusFatura` por um motivo: aquele devolve UM estado, o
+ * que se mostra na coluna. Uma fatura bloqueada e vencida tem de continuar a
+ * dizer "Pagamento bloqueado" na coluna e a contar como vencida no filtro e
+ * no cartão. São perguntas diferentes, e cada uma tem a sua função.
+ *
+ * O filtro «Vencidas» e o cartão VENCIDO chamam ESTA função, os dois. É o que
+ * garante que o cartão soma exactamente o que a lista mostra.
+ */
+export const faturaVencida = (f, hoje = hojeISO()) => {
+  if (!f || faturaPaga(f)) return false;
+  const prev = String(f.previsao_pagamento || "").slice(0, 10);
+  return !!prev && prev < hoje;
+};
+
 export const faturaBloqueada = (f) => statusFatura(f) === "Pagamento bloqueado";

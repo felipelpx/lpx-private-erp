@@ -18,6 +18,21 @@
 export const buildContaId = (empresaId, banco) =>
   empresaId + "_" + String(banco).toLowerCase().replace(/\s/g, "");
 
+// ─── Rótulo do banco ─────────────────────────────────────────────────────────
+// O nome do banco é CHAVE, não é texto livre: entra no id da conta
+// (favcloset_red), está gravado na coluna `banco` de milhares de movimentos, e
+// serve para casar contas com o Caixa Único (ver o `norm` no App.jsx, que
+// reduz "RED" a "red" e "RED (BCP)" a "redbcp" — não casariam).
+//
+// Por isso, quando é preciso mostrar o banco de outra maneira, muda-se só o
+// RÓTULO e deixa-se a chave em paz. O "RED" é a conta do financiamento no
+// Millennium BCP, separada da conta "BCP" da mesma empresa; o rótulo di-lo,
+// sem fundir as duas nem mexer em nada do que já está gravado.
+const ROTULOS = {
+  RED: "RED (BCP)",
+};
+export const rotuloBanco = (banco) => ROTULOS[banco] || banco || "";
+
 // Definição compacta: para cada empresa, o id, o nome e a lista de bancos.
 const DEF = [
   { id: "favcloset", nome: "Favorite Closet",    projeto: "Amadeu 07",           grupo: "LPX", bancos: ["BCP", "RED", "BPI"] },

@@ -3,7 +3,7 @@ import { useMovimentosByConta, useSaldosAtuais } from "./hooks.js";
 import { supabase } from "./supabase.js";
 import { CATEGORIAS } from "./categorias.js";
 import { fmtEUR, fmtNum, fmtInt, fmtPctSinal, fmtDataHora, fmtData as fmtDataCfg } from "./formato.js";
-import { agruparPorGrupo, GRUPOS_INFO, EMPRESAS as EMPRESAS_TODAS } from "./empresas.js";
+import { agruparPorGrupo, GRUPOS_INFO, EMPRESAS as EMPRESAS_TODAS, rotuloBanco } from "./empresas.js";
 import { CATEGORIAS_HDG, subcategoriasHDG, subcategoriaValida, categoriaNoPlanoHDG } from "./categoriasHDG.js";
 import { categoriasDa, subcategoriasDa, usaSubcategoria, foraDoPlano } from "./categoriasEmpresa.js";
 import { ModalQuestionar } from "./Questoes.jsx";
@@ -855,7 +855,7 @@ function GerarApresentacaoModal({ empresasEnriquecidas, onClose }) {
     const contasData = [];
     for (let i = 0; i < contasParaProcessar.length; i++) {
       const c = contasParaProcessar[i];
-      setProgresso(`Conta ${i + 1}/${contasParaProcessar.length}: ${c.empresaNome} — ${c.banco}`);
+      setProgresso(`Conta ${i + 1}/${contasParaProcessar.length}: ${c.empresaNome} — ${rotuloBanco(c.banco)}`);
       const saldoIni = await buscarSaldoNaData(c.id, dataPrevISO);
       const saldosMes = await Promise.all(pontosMes.map(p => buscarSaldoNaData(c.id, p.dataConsulta)));
       const movs = await buscarMovimentosPeriodo(c.id, dataPrevISO, dataFim);
@@ -1247,7 +1247,7 @@ function GerarApresentacaoModal({ empresasEnriquecidas, onClose }) {
       const contasData = [];
       for (let i = 0; i < contasParaProcessar.length; i++) {
         const c = contasParaProcessar[i];
-        setProgresso(`A processar ${c.empresaNome} — ${c.banco} (${i + 1}/${contasParaProcessar.length})`);
+        setProgresso(`A processar ${c.empresaNome} — ${rotuloBanco(c.banco)} (${i + 1}/${contasParaProcessar.length})`);
         const [saldoIni, saldoFim, movs] = await Promise.all([
           buscarSaldoNaData(c.id, dataPrevISO),
           buscarSaldoNaData(c.id, dataFim),
@@ -1369,7 +1369,7 @@ function GerarApresentacaoModal({ empresasEnriquecidas, onClose }) {
       empresasEnriquecidas.forEach(emp => {
         emp.contas.forEach(c => {
           if (!contaSel.has(c.id) || !empSel.includes(emp.id)) {
-            contasExcluidasNomes.push(`${emp.nome} ${c.banco}`);
+            contasExcluidasNomes.push(`${emp.nome} ${rotuloBanco(c.banco)}`);
           }
         });
       });
@@ -1416,7 +1416,7 @@ function GerarApresentacaoModal({ empresasEnriquecidas, onClose }) {
           s.background = { color: "FFFFFF" };
 
           // Título com página se >1
-          const tituloBase = `Movimentações — ${c.empresaNome} ${c.banco}`;
+          const tituloBase = `Movimentações — ${c.empresaNome} ${rotuloBanco(c.banco)}`;
           const titulo = totalPaginas > 1 ? `${tituloBase}  (${pag + 1}/${totalPaginas})` : tituloBase;
           s.addText(titulo, {
             x: 0.4, y: 0.3, w: 12.5, h: 0.55,
@@ -1545,7 +1545,7 @@ function GerarApresentacaoModal({ empresasEnriquecidas, onClose }) {
             x: cellX, y: cellY, w: cellW, h: cellH,
             fill: { color: GREY_L }, line: { color: GREY_M }, rectRadius: 0.06,
           });
-          s.addText(`${c.empresaNome} ${c.banco}`, {
+          s.addText(`${c.empresaNome} ${rotuloBanco(c.banco)}`, {
             x: cellX + 0.15, y: cellY + 0.15, w: cellW - 0.3, h: 0.4,
             fontSize: 13, bold: true, color: NAVY, fontFace: "Calibri",
           });
@@ -1696,7 +1696,7 @@ function GerarApresentacaoModal({ empresasEnriquecidas, onClose }) {
                       return (
                         <label key={c.id} style={{ display: "flex", alignItems: "center", gap: 5, padding: "4px 9px", background: checked ? "#E0E9F0" : "#fff", borderRadius: 5, cursor: gerando ? "not-allowed" : "pointer", border: `1px solid ${checked ? "#a5b4fc" : "#EFE8DE"}`, fontSize: 10 }}>
                           <input type="checkbox" checked={checked} onChange={() => toggleConta(c.id)} disabled={gerando} style={{ margin: 0, width: 12, height: 12 }} />
-                          <span style={{ fontFamily: "var(--fonte-numero)", color: "#091C2A", fontWeight: 600 }}>{c.banco}</span>
+                          <span style={{ fontFamily: "var(--fonte-numero)", color: "#091C2A", fontWeight: 600 }}>{rotuloBanco(c.banco)}</span>
                         </label>
                       );
                     })}
@@ -2249,7 +2249,7 @@ export default function ExtratosView({ EMPRESAS, extrato, caixaUnico, setCaixaUn
                           textTransform: "uppercase",
                           whiteSpace: "nowrap",
                         }}>
-                          {c.banco}
+                          {rotuloBanco(c.banco)}
                         </span>
                       ))}
                       {emp.contas.length > 3 && (
@@ -2301,7 +2301,7 @@ export default function ExtratosView({ EMPRESAS, extrato, caixaUnico, setCaixaUn
                   style={{ background: active ? "#EDF1F5" : "#FBF7F1", border: "2px solid " + (active ? "#2C4A63" : "#E7DED2"), borderRadius: 10, padding: "14px 16px", cursor: "pointer", transition: "all 0.15s" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
                     <div style={{ flex: 1 }}>
-                      <span style={{ background: color + "18", color: color, border: "1px solid " + color + "33", fontSize: 11, padding: "2px 10px", borderRadius: 4, fontFamily: "var(--fonte-numero)", fontWeight: 600 }}>{conta.banco}</span>
+                      <span style={{ background: color + "18", color: color, border: "1px solid " + color + "33", fontSize: 11, padding: "2px 10px", borderRadius: 4, fontFamily: "var(--fonte-numero)", fontWeight: 600 }}>{rotuloBanco(conta.banco)}</span>
                       {conta.sheet && <div style={{ fontSize: 9, color: "#C4C7CA", fontFamily: "var(--fonte-numero)", marginTop: 5 }}>Aba: {conta.sheet}</div>}
                       {conta.iban && <div style={{ fontSize: 10, color: "#B2B6B9", fontFamily: "var(--fonte-numero)", marginTop: 3 }}>{conta.iban}</div>}
                       <div style={{ fontSize: 13, fontWeight: 700, fontFamily: "var(--fonte-numero)", color: conta.saldo < 0 ? "#A93226" : "#091C2A", marginTop: 6 }}>{fmtN(conta.saldo)}</div>
@@ -2323,7 +2323,7 @@ export default function ExtratosView({ EMPRESAS, extrato, caixaUnico, setCaixaUn
         <div style={{ background: "#fff", border: "1px solid #E7DED2", borderRadius: 14, overflow: "hidden" }}>
           <div style={{ padding: "16px 20px", borderBottom: "1px solid #E7DED2", background: "#FAF6F0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: "#091C2A" }}>Movimentos — {activeEmp.nome} · {activeConta.banco}</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "#091C2A" }}>Movimentos — {activeEmp.nome} · {rotuloBanco(activeConta.banco)}</div>
               {activeConta.sheet && <div style={{ fontSize: 10, color: "#B2B6B9", fontFamily: "var(--fonte-numero)", marginTop: 2 }}>Aba origem: {activeConta.sheet}</div>}
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -2562,7 +2562,7 @@ export default function ExtratosView({ EMPRESAS, extrato, caixaUnico, setCaixaUn
         <ModalQuestionar
           movimento={movQuestionar}
           empresa={activeEmp?.id}
-          banco={activeConta?.banco}
+          banco={rotuloBanco(activeConta?.banco)}
           contaId={activeConta?.id}
           currentUser={currentUser}
           existentes={(questoesPorMov[movQuestionar.id] || [])}

@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
-import { EMPRESAS, agruparPorGrupo } from "./empresas.js";
+import { EMPRESAS, agruparPorGrupo, rotuloBanco } from "./empresas.js";
 import { useCaixaUnico } from "./hooks.js";
 import { fmtEUR, fmtData } from "./formato.js";
 import { CATEGORIAS } from "./categorias.js";
@@ -337,7 +337,7 @@ export default function CaixaUnicoView({ currentUser, empresasVisiveis = [] }) {
           </div>
           <div>
             <Rotulo>Banco</Rotulo>
-            <select value={f.banco} onChange={e => muda("banco")(e.target.value)} style={campo}>
+            <select value={rotuloBanco(f.banco)} onChange={e => muda("banco")(e.target.value)} style={campo}>
               <option value="">Todos</option>
               {bancos.map(b => <option key={b} value={b}>{b}</option>)}
             </select>

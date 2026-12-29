@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
-import { EMPRESAS } from "./empresas.js";
+import { EMPRESAS, rotuloBanco } from "./empresas.js";
 import { fmtEUR, fmtData, fmtDataHora } from "./formato.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -251,7 +251,7 @@ export default function Questoes({ currentUser, questionamentos, loading, error,
                 {est.txt}
               </span>
               <span style={{ fontSize: 11.5, color: "#4A5055", fontWeight: 600 }}>{nomeEmpresa(q.empresa)}</span>
-              {q.banco && <span style={{ fontSize: 10.5, color: "#9DA2A6", fontFamily: "var(--fonte-numero)" }}>{q.banco}</span>}
+              {q.banco && <span style={{ fontSize: 10.5, color: "#9DA2A6", fontFamily: "var(--fonte-numero)" }}>{rotuloBanco(q.banco)}</span>}
               <span style={{ marginLeft: "auto", fontSize: 10.5, color: "#B2B6B9", fontFamily: "var(--fonte-numero)" }}>
                 {fmtDataHora(q.created_at)}
               </span>
