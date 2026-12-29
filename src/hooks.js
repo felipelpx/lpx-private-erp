@@ -520,6 +520,116 @@ export function useMapasPagamento() {
 }
 
 // ─── Itens de um mapa de pagamento (paginação simples por mapa_id) ─────────
+/**
+ * O que já está EM ALGUM mapa de pagamento.
+ *
+ * Serve para uma coisa só, mas importante: ao acrescentar pagamentos a um
+ * mapa (M2), uma fatura que já esteja noutro mapa por aprovar NÃO pode
+ * aparecer na lista — senão era paga duas vezes. Não basta excluir o que
+ * está neste mapa.
+ *
+ * Os itens de mapas RECUSADOS não contam: aquele pagamento voltou a estar
+ * disponível. Trazido do useItensEmMapa do ERP da Rio Capital.
+ *
+ * Devolve `chaves` como "tipo_origem:origem_id" (ex.: "fatura:f123",
+ * "recorrente:rec_9@2027-01-05").
+ */
+// ─── BAIXAS DE PREVISÕES ─────────────────────────────────────────────────────
+// Quando uma previsão do Fluxo Futuro passa a ter fatura, tem de sair do
+// fluxo: senão o custo conta duas vezes, uma como previsão e outra como
+// fatura.
+//
+// Guarda-se a OCORRÊNCIA, não a regra: a parcela 2/4 sai e as outras três
+// ficam; a avença de dezembro sai e janeiro continua lá.
+//
+// Trazido do ERP da Rio Capital. Precisa da tabela `previsoes_baixas`
+// (supabase/mapas-edicao.sql).
+export function usePrevisoesBaixas() {
+  const { data, loading, error, reload } = useRealtimeTable('previsoes_baixas',
+    () => supabase.from('previsoes_baixas').select('*'))
+
+  const baixar = async (b) => {
+    const linha = { ...b,
+      id: b.id || `bx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      data_ocorrencia: String(b.data_ocorrencia).slice(0, 10) }
+    // O onConflict é o que impede a mesma ocorrência de ser baixada duas
+    // vezes — apoia-se no índice único idx_baixas_ocorrencia.
+    const { data: d, error: e } = await supabase.from('previsoes_baixas')
+      .upsert([linha], { onConflict: 'origem,origem_id,data_ocorrencia' }).select()
+    if (e) { console.error('baixarPrevisao:', e); return { data: null, error: e } }
+    // Escrita recusada pela RLS devolve lista vazia e erro nulo — o buraco que
+    // já nos enganou antes.
+    if (!d?.length) return { data: null, error: { message: 'RLS' }, semEfeito: true }
+    await reload()
+    return { data: d, error: null }
+  }
+
+  // Apagar a fatura devolve a previsão ao fluxo. Sem isto, apagar uma fatura
+  // lançada por engano deixava o custo invisível nos dois sítios.
+  const anularPorFatura = async (faturaId) => {
+    if (!faturaId) return { data: null, error: null }
+    const { data: d, error: e } = await supabase.from('previsoes_baixas')
+      .delete().eq('fatura_id', faturaId).select('id')
+    if (e) { console.error('anularBaixaPorFatura:', e); return { data: null, error: e } }
+    await reload()
+    return { data: d, error: null }
+  }
+
+  const anular = async (id) => {
+    const { data: d, error: e } = await supabase.from('previsoes_baixas')
+      .delete().eq('id', id).select('id')
+    if (e) { console.error('anularBaixa:', e); return { data: null, error: e } }
+    if (!d?.length) return { data: null, error: { message: 'RLS' }, semEfeito: true }
+    await reload()
+    return { data: d, error: null }
+  }
+
+  return { baixas: data, loading, error, reload, baixar, anular, anularPorFatura }
+}
+
+export function useItensEmMapa() {
+  const [chaves, setChaves] = useState(() => new Set())
+  const [idsEmMapa, setIdsEmMapa] = useState(() => new Set())
+  const [loading, setLoading] = useState(true)
+
+  const load = useCallback(async () => {
+    try {
+      const [mapasRes, itensRes] = await Promise.all([
+        supabase.from('mapas_pagamento').select('id,status'),
+        supabase.from('mapas_pagamento_itens').select('tipo_origem,origem_id,mapa_id'),
+      ])
+      if (mapasRes.error) console.error('useItensEmMapa mapas:', mapasRes.error)
+      if (itensRes.error) console.error('useItensEmMapa itens:', itensRes.error)
+      const recusados = new Set(
+        (mapasRes.data || []).filter(m => m.status === 'recusado').map(m => m.id))
+      const ks = new Set(), fs = new Set()
+      ;(itensRes.data || []).forEach(it => {
+        if (it.mapa_id && recusados.has(it.mapa_id)) return
+        if (!it.origem_id) return
+        ks.add(`${it.tipo_origem}:${it.origem_id}`)
+        if (it.tipo_origem === 'fatura') fs.add(it.origem_id)
+      })
+      setChaves(ks); setIdsEmMapa(fs)
+    } catch (e) { console.warn('useItensEmMapa:', e) }
+    finally { setLoading(false) }
+  }, [])
+
+  useEffect(() => {
+    // Rede de segurança: se a leitura ficar pendurada, o ecrã destranca ao fim
+    // de 6 segundos em vez de ficar eternamente "a carregar".
+    const timeout = setTimeout(() => setLoading(false), 6000)
+    load().finally(() => clearTimeout(timeout))
+    const sufixo = Math.random().toString(36).slice(2, 10)
+    const ch = supabase.channel(`itens-em-mapa-${sufixo}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'mapas_pagamento_itens' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'mapas_pagamento' }, load)
+      .subscribe()
+    return () => { supabase.removeChannel(ch); clearTimeout(timeout) }
+  }, [load])
+
+  return { chaves, idsEmMapa, loading, reload: load }
+}
+
 export function useMapaItens(mapaId) {
   const [itens, setItens] = useState([])
   const [loading, setLoading] = useState(true)

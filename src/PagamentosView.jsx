@@ -1,8 +1,12 @@
 import { useState, useMemo, useEffect } from "react";
-import { useMapasPagamento, useMapaItens, lerAnexo } from "./hooks.js";
+import { useMapasPagamento, useMapaItens, lerAnexo,
+         useItensEmMapa, usePrevisoesBaixas, useDespesasRecorrentes } from "./hooks.js";
 import { supabase } from "./supabase.js";
 import { fmtEUR, fmtDataHora } from "./formato.js";
 import { statusFatura, faturaPaga } from "./status.js";
+import { ocorrenciasParaMapa } from "./ocorrenciasMapa.js";
+import { ocorrenciasDe } from "./recorrentes.js";
+import { EMPRESAS } from "./empresas.js";
 
 const fmtFull = (v) => fmtEUR(v);
 const fmtDate = (s) => {
@@ -574,10 +578,267 @@ function PreviewFatura({ previewItem, onFechar }) {
 }
 
 // ─── Componente: detalhe de um mapa ──────────────────────────────────────────
+const ROTULO_EMPRESA = (id) =>
+  (EMPRESAS.find(e => e.id === id)?.nome) || id || "";
+
+// ── M1 · Editar uma linha do mapa ───────────────────────────────────────────
+// Altera SÓ o que vai para aprovação. A fatura ou a previsão de origem ficam
+// como estão — é isso que permite corrigir um valor combinado com o
+// fornecedor sem mexer no documento que lhe deu origem.
+function EditarItemMapa({ item, onGuardar, onFechar }) {
+  const [valor, setValor] = useState(String(item.valor ?? ""));
+  const [vencimento, setVencimento] = useState(item.vencimento || "");
+  const [descricao, setDescricao] = useState(item.descricao || "");
+  const [aGravar, setAGravar] = useState(false);
+  const inp = { width: "100%", background: "#FDFAF6", border: "1px solid #E7DED2", borderRadius: 8,
+                padding: "9px 12px", fontSize: 13, outline: "none", boxSizing: "border-box", color: "#23292D" };
+  const lbl = { fontSize: 10, color: "#6E7378", fontFamily: "var(--fonte-numero)",
+                textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4, display: "block" };
+
+  const guardar = async () => {
+    const v = parseFloat(String(valor).replace(/\s/g, "").replace(",", "."));
+    if (!Number.isFinite(v) || v <= 0) return alert("Valor inválido.");
+    setAGravar(true);
+    const ok = await onGuardar({ valor: Math.round(v * 100) / 100,
+                                 vencimento: vencimento || null, descricao });
+    setAGravar(false);
+    if (ok) onFechar();
+  };
+
+  return (
+    <div onClick={onFechar}
+      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", zIndex: 10000,
+               display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div onClick={e => e.stopPropagation()}
+        style={{ background: "#fff", borderRadius: 12, padding: 24, width: "min(460px, 100%)",
+                 boxShadow: "0 20px 60px rgba(0,0,0,0.4)" }}>
+        <div style={{ fontSize: 16, fontWeight: 700, fontFamily: "Georgia,serif", color: "#091C2A" }}>
+          Editar pagamento no mapa
+        </div>
+        <div style={{ fontSize: 12, color: "#6E7378", marginBottom: 16 }}>
+          {item.fornecedor || item.tipo_origem}
+        </div>
+        <div style={{ display: "grid", gap: 12 }}>
+          <div><label style={lbl}>Descrição</label>
+            <input value={descricao} onChange={e => setDescricao(e.target.value)} style={inp} /></div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <div><label style={lbl}>Valor (€)</label>
+              <input value={valor} onChange={e => setValor(e.target.value)}
+                     style={{ ...inp, fontFamily: "var(--fonte-numero)" }} /></div>
+            <div><label style={lbl}>Data</label>
+              <input type="date" value={vencimento || ""}
+                     onChange={e => setVencimento(e.target.value)} style={inp} /></div>
+          </div>
+        </div>
+        <div style={{ fontSize: 11, color: "#7A5A22", background: "#FBF6EC", border: "1px solid #E3CE9F",
+                      borderRadius: 8, padding: "8px 12px", marginTop: 14, lineHeight: 1.5 }}>
+          Altera só o que vai para aprovação neste mapa. A fatura ou o pagamento de origem ficam como estão.
+        </div>
+        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 16 }}>
+          <button onClick={onFechar}
+            style={{ background: "#F1E9DE", border: "none", color: "#5C6166", padding: "9px 18px",
+                     borderRadius: 8, fontSize: 12, cursor: "pointer" }}>Cancelar</button>
+          <button onClick={guardar} disabled={aGravar}
+            style={{ background: "#091C2A", border: "none", color: "#FCF3EB", padding: "9px 18px",
+                     borderRadius: 8, fontSize: 12, cursor: "pointer", fontWeight: 600 }}>
+            {aGravar ? "A guardar…" : "Guardar"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── M2 · Acrescentar pagamentos a um mapa já criado ─────────────────────────
+// Três fontes: faturas por pagar, previsões manuais e ocorrências de despesas
+// recorrentes. O que já está noutro mapa por aprovar NÃO aparece — senão era
+// pago duas vezes, e essa é a única forma de isso acontecer sem ninguém dar
+// por ela.
+function AdicionarAoMapa({ faturas, pagamentosExtras, jaNoMapa, onAdicionar, onFechar }) {
+  const { chaves: emQualquerMapa } = useItensEmMapa();
+  const { recorrentes } = useDespesasRecorrentes();
+  const { baixas } = usePrevisoesBaixas();
+  const [sel, setSel] = useState({});
+  const [pesquisa, setPesquisa] = useState("");
+  const [aGravar, setAGravar] = useState(false);
+  // Um mapa é quase sempre de um tipo só: ou se pagam faturas que chegaram,
+  // ou se cobre o forecast do mês. Tudo misturado não se encontra nada.
+  const [fTipos, setFTipos] = useState(() => new Set(["fatura", "pagamento_extra", "recorrente"]));
+  const [fEmpresa, setFEmpresa] = useState("");
+  const alterna = (v) => setFTipos(a => { const n = new Set(a); n.has(v) ? n.delete(v) : n.add(v); return n; });
+
+  const candidatos = useMemo(() => {
+    const out = [];
+    (faturas || []).forEach(f => {
+      if (faturaPaga(f)) return;
+      const estado = statusFatura(f);
+      if (estado === "Pagamento bloqueado") return;      // bloqueadas não entram em mapas
+      out.push({ key: `fatura:${f.id}`, tipo_origem: "fatura", origem_id: f.id,
+        descricao: f.fatura || "(sem fatura)", fornecedor: f.fornecedor || "",
+        empresa: f.empresa || "", categoria: f.categoria || "",
+        valor: parseFloat(f.valor) || 0, vencimento: f.vencimento,
+        previsao: f.previsao_pagamento || null, estado, _label: "Fatura" });
+    });
+    (pagamentosExtras || []).forEach(p => {
+      if (["Paga", "Pago", "Convertida"].includes(p.status) || p.tipo === "entrada") return;
+      out.push({ key: `pagamento_extra:${p.id}`, tipo_origem: "pagamento_extra", origem_id: p.id,
+        descricao: p.descricao || "", fornecedor: "", empresa: p.empresa || "",
+        categoria: p.categoria || "", valor: parseFloat(p.valor) || 0,
+        vencimento: p.data_inicio, previsao: null, estado: null, _label: "Previsão" });
+    });
+    // A avença paga-se no dia certo, tenha ou não chegado a fatura. As que já
+    // têm fatura não entram aqui: entra a fatura, pelo Contas a Pagar.
+    ocorrenciasParaMapa({ recorrentes, baixas, ocorrenciasDe }).forEach(oc => {
+      out.push({ key: `recorrente:${oc.ocorrenciaId}`, tipo_origem: "recorrente",
+        origem_id: oc.ocorrenciaId, descricao: oc.descricao, fornecedor: "",
+        empresa: oc.empresa, categoria: oc.categoria || "", valor: oc.valor,
+        vencimento: oc.data, previsao: oc.data, estado: null, _label: "Recorrente" });
+    });
+    return out
+      .filter(c => { const k = `${c.tipo_origem}:${c.origem_id}`;
+                     return !jaNoMapa.has(k) && !emQualquerMapa.has(k); })
+      .sort((a, b) => (a.previsao || a.vencimento || "9999")
+        .localeCompare(b.previsao || b.vencimento || "9999"));
+  }, [faturas, pagamentosExtras, recorrentes, baixas, jaNoMapa, emQualquerMapa]);
+
+  const empresasDisponiveis = useMemo(() =>
+    [...new Set(candidatos.map(c => c.empresa).filter(Boolean))]
+      .sort((a, b) => ROTULO_EMPRESA(a).localeCompare(ROTULO_EMPRESA(b))), [candidatos]);
+  const contaPorTipo = useMemo(() => {
+    const m = { fatura: 0, pagamento_extra: 0, recorrente: 0 };
+    candidatos.forEach(c => { if (m[c.tipo_origem] != null) m[c.tipo_origem]++; });
+    return m;
+  }, [candidatos]);
+
+  const visiveis = candidatos.filter(c => {
+    if (!fTipos.has(c.tipo_origem)) return false;
+    if (fEmpresa && c.empresa !== fEmpresa) return false;
+    if (pesquisa) {
+      const q = pesquisa.toLowerCase();
+      if (![c.descricao, c.fornecedor, c.categoria, ROTULO_EMPRESA(c.empresa)]
+            .some(x => (x || "").toLowerCase().includes(q))) return false;
+    }
+    return true;
+  });
+  const escolhidos = candidatos.filter(c => sel[c.key]);
+  const visiveisKeys = new Set(visiveis.map(c => c.key));
+  // Quem filtra depois de escolher não pode perder escolhas sem saber.
+  const nEscondidosEscolhidos = escolhidos.filter(c => !visiveisKeys.has(c.key)).length;
+  const total = escolhidos.reduce((t, c) => t + c.valor, 0);
+
+  const adicionar = async () => {
+    setAGravar(true);
+    const ok = await onAdicionar(escolhidos);
+    setAGravar(false);
+    if (ok) onFechar();
+  };
+
+  const chip = (ligado) => ({
+    background: ligado ? "#091C2A" : "#E7DED2", color: ligado ? "#FCF3EB" : "#5C6166",
+    border: "none", padding: "5px 12px", borderRadius: 20, fontSize: 11.5, cursor: "pointer" });
+
+  return (
+    <div onClick={onFechar}
+      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", zIndex: 10000,
+               display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div onClick={e => e.stopPropagation()}
+        style={{ background: "#fff", borderRadius: 12, width: "min(900px, 100%)", maxHeight: "88vh",
+                 display: "flex", flexDirection: "column", overflow: "hidden",
+                 boxShadow: "0 20px 60px rgba(0,0,0,0.4)" }}>
+        <div style={{ padding: "18px 22px 12px", borderBottom: "1px solid #E7DED2" }}>
+          <div style={{ fontSize: 16, fontWeight: 700, fontFamily: "Georgia,serif", color: "#091C2A" }}>
+            Adicionar pagamentos ao mapa
+          </div>
+          <div style={{ fontSize: 11.5, color: "#6E7378", marginTop: 2 }}>
+            Não aparece o que já está neste mapa nem noutro por aprovar.
+          </div>
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center", marginTop: 12 }}>
+            {[["fatura", "Faturas"], ["pagamento_extra", "Previsões"], ["recorrente", "Recorrentes"]]
+              .map(([k, nome]) => (
+                <button key={k} onClick={() => alterna(k)} style={chip(fTipos.has(k))}>
+                  {fTipos.has(k) ? "✓ " : ""}{nome} ({contaPorTipo[k]})
+                </button>
+              ))}
+            <select value={fEmpresa} onChange={e => setFEmpresa(e.target.value)}
+              style={{ border: "1px solid #D8CCBB", borderRadius: 8, padding: "5px 8px",
+                       fontSize: 11.5, background: "#fff", color: "#23292D" }}>
+              <option value="">Todas as empresas</option>
+              {empresasDisponiveis.map(e => <option key={e} value={e}>{ROTULO_EMPRESA(e)}</option>)}
+            </select>
+            <input value={pesquisa} onChange={e => setPesquisa(e.target.value)}
+              placeholder="Pesquisar…"
+              style={{ border: "1px solid #D8CCBB", borderRadius: 8, padding: "5px 10px",
+                       fontSize: 11.5, outline: "none", flex: 1, minWidth: 140 }} />
+          </div>
+        </div>
+
+        <div style={{ overflow: "auto", flex: 1, padding: "6px 22px" }}>
+          {visiveis.length === 0 && (
+            <div style={{ padding: 28, textAlign: "center", color: "#9DA2A6", fontSize: 13 }}>
+              {candidatos.length === 0
+                ? "Não há pagamentos disponíveis — está tudo já em mapas ou pago."
+                : "Nada corresponde a estes filtros."}
+            </div>
+          )}
+          {visiveis.map(c => (
+            <label key={c.key}
+              style={{ display: "grid", gridTemplateColumns: "26px 1fr 110px 92px 96px",
+                       gap: 8, alignItems: "center", padding: "8px 4px",
+                       borderBottom: "1px solid #F1E9DE", cursor: "pointer", fontSize: 12.5 }}>
+              <input type="checkbox" checked={!!sel[c.key]}
+                onChange={() => setSel(x => ({ ...x, [c.key]: !x[c.key] }))} />
+              <div>
+                <div style={{ color: "#23292D" }}>{c.descricao}</div>
+                <div style={{ fontSize: 11, color: "#6E7378" }}>
+                  {[c.fornecedor, ROTULO_EMPRESA(c.empresa), c.categoria].filter(Boolean).join(" · ")}
+                </div>
+              </div>
+              <span style={{ fontSize: 10.5, color: "#6E7378", fontFamily: "var(--fonte-numero)" }}>
+                {c._label}
+              </span>
+              <span style={{ fontSize: 11.5, color: "#6E7378", fontFamily: "var(--fonte-numero)" }}>
+                {fmtDate(c.previsao || c.vencimento)}
+              </span>
+              <strong style={{ textAlign: "right", fontFamily: "var(--fonte-numero)", color: "#23292D" }}>
+                {fmtFull(c.valor)}
+              </strong>
+            </label>
+          ))}
+        </div>
+
+        <div style={{ padding: "12px 22px", borderTop: "1px solid #E7DED2",
+                      display: "flex", alignItems: "center", gap: 12 }}>
+          <div style={{ fontSize: 12, color: "#5C6166" }}>
+            <strong style={{ fontFamily: "var(--fonte-numero)" }}>{escolhidos.length}</strong> escolhidos
+            {escolhidos.length > 0 && <> · <strong style={{ fontFamily: "var(--fonte-numero)" }}>{fmtFull(total)}</strong></>}
+            {nEscondidosEscolhidos > 0 && (
+              <span style={{ color: "#7A5A22" }}> ({nEscondidosEscolhidos} fora do filtro, mas continuam escolhidos)</span>
+            )}
+          </div>
+          <div style={{ flex: 1 }} />
+          <button onClick={onFechar}
+            style={{ background: "#F1E9DE", border: "none", color: "#5C6166", padding: "9px 18px",
+                     borderRadius: 8, fontSize: 12, cursor: "pointer" }}>Cancelar</button>
+          <button onClick={adicionar} disabled={aGravar || escolhidos.length === 0}
+            style={{ background: escolhidos.length ? "#091C2A" : "#C4C7CA", border: "none",
+                     color: "#FCF3EB", padding: "9px 18px", borderRadius: 8, fontSize: 12,
+                     cursor: escolhidos.length ? "pointer" : "default", fontWeight: 600 }}>
+            {aGravar ? "A juntar…" : `Juntar ao mapa`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pagamentosExtras = [],
   faturasTodas = null, pagamentosTodos = null, onClose, onUpdate, onDelete }) {
   const mapa = (mapas || []).find(m => m.id === mapaId);
-  const { itens, loading: itensLoading } = useMapaItens(mapaId);
+  const { itens, loading: itensLoading, reload: reloadItens } = useMapaItens(mapaId);
+  const [editarItem, setEditarItem] = useState(null);      // M1
+  const [adicionarAberto, setAdicionarAberto] = useState(false);  // M2
+  const jaNoMapa = useMemo(
+    () => new Set((itens || []).map(i => `${i.tipo_origem}:${i.origem_id}`)), [itens]);
   const [previewItem, setPreviewItem] = useState(null);  // {item, fatura|pagamento}
   // Selecção de itens para aprovação parcial — por defeito TODOS selecionados
   const [selectedItens, setSelectedItens] = useState(null);   // Set<itemId> — null = ainda não inicializado
@@ -661,6 +922,95 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
   const podeAprovarN2 = isN2 && mapa.status === "pendente_nivel_2";
   const podeRecusar = (podeAprovarN1 || podeAprovarN2);
   const podeEliminar = mapa.status === "pendente_nivel_1" && (currentUser?.id === mapa.created_by || currentUser?.role === "admin");
+
+  // ── M1/M2/M3 · mexer no conteúdo de um mapa já criado ────────────────────
+  // Só enquanto não estiver aprovado. Depois de aprovado o mapa é um
+  // documento fechado: para o mudar, cria-se outro.
+  const ehDono = currentUser?.id === mapa.created_by || currentUser?.role === "admin";
+  const podeEditarConteudo = ehDono
+    && (mapa.status === "pendente_nivel_1" || mapa.status === "pendente_nivel_2");
+
+  // M4 · Alterar um mapa que já passou no N1 ANULA essa aprovação. Pergunta-se
+  // antes, porque é uma decisão de outra pessoa que se está a deitar fora.
+  const anulaN1 = mapa.status === "pendente_nivel_2";
+  const confirmarAnulacao = () => {
+    if (!anulaN1) return true;
+    return window.confirm(
+      `Este mapa já foi aprovado por ${nomeUser(mapa.aprovado_n1_por)} (N1).\n\n`
+      + "Alterar o conteúdo anula essa aprovação: o mapa volta a Pendente N1 e "
+      + "tem de ser aprovado de novo pelos dois níveis.\n\nContinuar?"
+    );
+  };
+
+  // O total é sempre recalculado a partir do que está MESMO na base, nunca
+  // somando no ecrã — é o que o impede de divergir das linhas.
+  const recalcularTotal = async () => {
+    const { data } = await supabase.from("mapas_pagamento_itens")
+      .select("valor").eq("mapa_id", mapaId);
+    const total = Math.round((data || [])
+      .reduce((t, i) => t + (parseFloat(i.valor) || 0), 0) * 100) / 100;
+    const updates = { total_valor: total };
+    if (anulaN1) {   // M4
+      updates.status = "pendente_nivel_1";
+      updates.aprovado_n1_por = null;
+      updates.aprovado_n1_em = null;
+    }
+    await onUpdate(mapaId, updates);
+  };
+
+  // Uma escrita recusada pela RLS devolve lista vazia e erro NULO. Sem este
+  // aviso, o ecrã dizia que tinha gravado e não tinha.
+  const avisoRLS = (acao) => alert(
+    `Não foi possível ${acao}: a base de dados não aplicou a alteração.\n\n`
+    + "Falta uma política em mapas_pagamento_itens. No SQL Editor do Supabase:\n\n"
+    + 'create policy "auth_full_access" on mapas_pagamento_itens\n'
+    + "  for all to authenticated using (true) with check (true);"
+  );
+
+  // M1
+  const guardarItem = async (campos) => {
+    if (!confirmarAnulacao()) return false;
+    const { data, error } = await supabase.from("mapas_pagamento_itens")
+      .update(campos).eq("id", editarItem.id).select("id");
+    if (error) { alert("Erro: " + error.message); return false; }
+    if (!data?.length) { avisoRLS("editar o pagamento"); return false; }
+    await reloadItens();
+    await recalcularTotal();
+    return true;
+  };
+
+  // M2
+  const adicionarItens = async (escolhidos) => {
+    if (!escolhidos.length) return false;
+    if (!confirmarAnulacao()) return false;
+    const linhas = escolhidos.map(c => ({
+      mapa_id: mapaId, tipo_origem: c.tipo_origem, origem_id: String(c.origem_id),
+      descricao: c.descricao || "", fornecedor: c.fornecedor || "",
+      empresa: c.empresa || "", categoria: c.categoria || "",
+      valor: c.valor, vencimento: c.previsao || c.vencimento || null,
+    }));
+    const { data, error } = await supabase.from("mapas_pagamento_itens")
+      .insert(linhas).select("id");
+    if (error) { alert("Erro ao juntar: " + error.message); return false; }
+    if (!data?.length) { avisoRLS("juntar os pagamentos"); return false; }
+    await reloadItens();
+    await recalcularTotal();
+    return true;
+  };
+
+  // M3
+  const removerItem = async (it) => {
+    if (!window.confirm(
+      `Retirar do mapa: ${it.fornecedor ? it.fornecedor + " · " : ""}${it.descricao} `
+      + `(${fmtFull(it.valor)})?`)) return;
+    if (!confirmarAnulacao()) return;
+    const { data, error } = await supabase.from("mapas_pagamento_itens")
+      .delete().eq("id", it.id).select("id");
+    if (error) return alert("Erro: " + error.message);
+    if (!data?.length) return avisoRLS("retirar o pagamento");
+    await reloadItens();
+    await recalcularTotal();
+  };
 
   const aprovar = async (nivel) => {
     if (!currentUser?.id) {
@@ -1104,11 +1454,20 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
           <div style={{ fontWeight: 600, fontSize: 14, color: "#091C2A" }}>
             Itens do mapa ({itens.length})
           </div>
-          {(podeAprovarN1 || podeAprovarN2) && selectedItens && !todosSelecionados && (
-            <div style={{ fontSize: 11, color: "#2C4A63", fontFamily: "var(--fonte-numero)", background: "#EDF1F5", padding: "5px 12px", borderRadius: 6, fontWeight: 600 }}>
-              {numSelecionados}/{itens.length} selecionados · {fmtFull(totalSelecionado)}
-            </div>
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {(podeAprovarN1 || podeAprovarN2) && selectedItens && !todosSelecionados && (
+              <div style={{ fontSize: 11, color: "#2C4A63", fontFamily: "var(--fonte-numero)", background: "#EDF1F5", padding: "5px 12px", borderRadius: 6, fontWeight: 600 }}>
+                {numSelecionados}/{itens.length} selecionados · {fmtFull(totalSelecionado)}
+              </div>
+            )}
+            {podeEditarConteudo && (
+              <button onClick={() => setAdicionarAberto(true)}
+                style={{ background: "#091C2A", color: "#FCF3EB", border: "none", padding: "6px 14px",
+                         borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>
+                + Adicionar pagamentos
+              </button>
+            )}
+          </div>
         </div>
         {itensLoading ? (
           <div style={{ padding: 30, textAlign: "center", color: "#7E8388" }}>A carregar…</div>
@@ -1220,6 +1579,16 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
                           ) : (
                             <span style={{ color: "#C4C7CA", fontSize: 10 }}>—</span>
                           )}
+                          {podeEditarConteudo && (
+                            <div style={{ display: "flex", gap: 4, justifyContent: "center", marginTop: 5 }}>
+                              <button onClick={() => setEditarItem(it)} title="Editar este pagamento no mapa"
+                                style={{ background: "#F1E9DE", color: "#5C6166", border: "none", padding: "3px 8px",
+                                         borderRadius: 5, fontSize: 10, cursor: "pointer" }}>✎</button>
+                              <button onClick={() => removerItem(it)} title="Retirar do mapa"
+                                style={{ background: "#FBEDEB", color: "#A93226", border: "none", padding: "3px 8px",
+                                         borderRadius: 5, fontSize: 10, cursor: "pointer" }}>✕</button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1240,6 +1609,16 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
 
       {/* Modal preview da fatura */}
       <PreviewFatura previewItem={previewItem} onFechar={() => setPreviewItem(null)} />
+      {editarItem && (
+        <EditarItemMapa item={editarItem} onGuardar={guardarItem}
+          onFechar={() => setEditarItem(null)} />
+      )}
+      {adicionarAberto && (
+        <AdicionarAoMapa faturas={faturasTodas || faturas}
+          pagamentosExtras={pagamentosTodos || pagamentosExtras}
+          jaNoMapa={jaNoMapa} onAdicionar={adicionarItens}
+          onFechar={() => setAdicionarAberto(false)} />
+      )}
     </div>
   );
 }
