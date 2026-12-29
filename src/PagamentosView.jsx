@@ -4,7 +4,7 @@ import { useMapasPagamento, useMapaItens, lerAnexo,
 import { supabase } from "./supabase.js";
 import { fmtEUR, fmtDataHora } from "./formato.js";
 import { statusFatura, faturaPaga } from "./status.js";
-import { ocorrenciasParaMapa } from "./ocorrenciasMapa.js";
+import { ocorrenciasParaMapa, partirOcorrenciaId, pontuar } from "./ocorrenciasMapa.js";
 import { ocorrenciasDe } from "./recorrentes.js";
 import { EMPRESAS } from "./empresas.js";
 
@@ -581,6 +581,128 @@ function PreviewFatura({ previewItem, onFechar }) {
 const ROTULO_EMPRESA = (id) =>
   (EMPRESAS.find(e => e.id === id)?.nome) || id || "";
 
+// ── M6 · Escolher a fatura que corresponde a um custo previsto ──────────────
+// O mesmo custo entra no ERP por dois caminhos: como previsão (avença ou
+// pagamento manual) e, mais tarde, como fatura. Enquanto os dois estiverem de
+// pé, o mês conta o custo a dobrar.
+//
+// A lista vem ordenada pelo que mais se parece — valor, data, palavras em
+// comum — mas quem decide é sempre quem está a ver. O `pontuar` ordena; não
+// escolhe.
+function LigarFaturaAoItem({ alvo, faturas = [], excluir, onLigar, onFechar }) {
+  const [pesquisa, setPesquisa] = useState("");
+  const [aGravar, setAGravar] = useState(false);
+  const jaLigadas = excluir instanceof Set ? excluir : new Set();
+
+  const ordenadas = useMemo(() => {
+    const ref = { descricao: alvo?.descricao || "",
+                  valor: parseFloat(alvo?.valor) || 0, data: alvo?.data };
+    return (faturas || [])
+      .filter(f => !faturaPaga(f))
+      .filter(f => !jaLigadas.has(String(f.id)))
+      // Empresa diferente é quase sempre engano, e um pagamento trocado entre
+      // sociedades do grupo é dos erros mais caros de desfazer.
+      .filter(f => !alvo?.empresa || !f.empresa || f.empresa === alvo.empresa)
+      .map(f => ({ f, ...pontuar(ref, f) }))
+      .sort((a, b) => b.score - a.score);
+  }, [faturas, alvo]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const visiveis = ordenadas.filter(({ f }) => {
+    if (!pesquisa) return true;
+    const q = pesquisa.toLowerCase();
+    return [f.fatura, f.fornecedor, f.categoria, ROTULO_EMPRESA(f.empresa)]
+      .some(x => (x || "").toLowerCase().includes(q));
+  }).slice(0, 60);
+
+  return (
+    <div onClick={onFechar}
+      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", zIndex: 10001,
+               display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div onClick={e => e.stopPropagation()}
+        style={{ background: "#fff", borderRadius: 12, width: "min(760px, 100%)", maxHeight: "86vh",
+                 display: "flex", flexDirection: "column", overflow: "hidden",
+                 boxShadow: "0 20px 60px rgba(0,0,0,0.4)" }}>
+        <div style={{ padding: "18px 22px 14px", borderBottom: "1px solid #E7DED2" }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: "#091C2A", fontFamily: "Georgia,serif" }}>
+            Ligar a fatura a este custo
+          </div>
+          <div style={{ fontSize: 12, color: "#6E7378", marginTop: 5, lineHeight: 1.5 }}>
+            <strong style={{ color: "#23292D" }}>{alvo?.descricao}</strong> · {fmtFull(alvo?.valor)}
+            {" · "}{fmtDate(alvo?.data)}{alvo?.empresa ? ` · ${ROTULO_EMPRESA(alvo.empresa)}` : ""}
+            <br />Ao ligar, a previsão sai do Fluxo Futuro para o custo não contar duas vezes.
+          </div>
+          <input value={pesquisa} onChange={e => setPesquisa(e.target.value)}
+            placeholder="Procurar fatura ou fornecedor…"
+            style={{ marginTop: 12, width: "100%", boxSizing: "border-box", padding: "9px 12px",
+                     border: "1px solid #D8CCBB", borderRadius: 8, fontSize: 13, outline: "none" }} />
+        </div>
+
+        <div style={{ flex: 1, overflowY: "auto", padding: "6px 12px" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+            <tbody>
+              {visiveis.map(({ f, score, motivos }) => {
+                const dif = (parseFloat(f.valor) || 0) - (parseFloat(alvo?.valor) || 0);
+                return (
+                  <tr key={f.id} style={{ borderBottom: "1px solid #F1E9DE" }}>
+                    <td style={{ padding: "9px 10px" }}>
+                      <div style={{ color: "#23292D" }}>
+                        {f.fornecedor || "—"}{f.fatura ? ` · ${f.fatura}` : ""}
+                      </div>
+                      <div style={{ fontSize: 10, color: "#9DA2A6", fontFamily: "var(--fonte-numero)", marginTop: 2 }}>
+                        {fmtDate(f.previsao_pagamento || f.vencimento)}
+                        {f.categoria ? ` · ${f.categoria}` : ""}
+                        {motivos.length ? ` · ${motivos.join(" · ")}` : ""}
+                      </div>
+                    </td>
+                    <td style={{ padding: "9px 10px", textAlign: "right", whiteSpace: "nowrap" }}>
+                      <div style={{ fontFamily: "var(--fonte-numero)", fontWeight: 700, color: "#23292D" }}>
+                        {fmtFull(f.valor)}
+                      </div>
+                      {Math.abs(dif) > 0.005 && (
+                        <div style={{ fontSize: 9.5, fontFamily: "var(--fonte-numero)",
+                                      color: dif > 0 ? "#A93226" : "#1F7A54" }}>
+                          {dif > 0 ? "+" : ""}{fmtFull(dif)}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ padding: "9px 10px", textAlign: "right", whiteSpace: "nowrap" }}>
+                      {score >= 0.8 && (
+                        <span style={{ background: "#EAF3EE", color: "#1F7A54", fontSize: 9,
+                                       padding: "2px 7px", borderRadius: 4,
+                                       fontFamily: "var(--fonte-numero)", marginRight: 6 }}>provável</span>
+                      )}
+                      <button disabled={aGravar}
+                        onClick={async () => { setAGravar(true); const ok = await onLigar(f);
+                                               setAGravar(false); if (ok) onFechar(); }}
+                        style={{ background: "#091C2A", color: "#FCF3EB", border: "none",
+                                 padding: "6px 13px", borderRadius: 7, fontSize: 11,
+                                 cursor: aGravar ? "default" : "pointer", fontWeight: 600 }}>
+                        Ligar
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!visiveis.length && (
+                <tr><td colSpan={3} style={{ padding: 36, textAlign: "center", color: "#9DA2A6", fontSize: 12 }}>
+                  {pesquisa ? "Nenhuma fatura corresponde à pesquisa."
+                            : "Nenhuma fatura por pagar para esta empresa. Lança-a primeiro no Contas a Pagar."}
+                </td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div style={{ padding: "13px 22px", borderTop: "1px solid #E7DED2",
+                      display: "flex", justifyContent: "flex-end" }}>
+          <button onClick={onFechar}
+            style={{ background: "#F1E9DE", border: "none", color: "#5C6166", padding: "9px 18px",
+                     borderRadius: 8, fontSize: 12.5, cursor: "pointer" }}>Fechar</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── M1 · Editar uma linha do mapa ───────────────────────────────────────────
 // Altera SÓ o que vai para aprovação. A fatura ou a previsão de origem ficam
 // como estão — é isso que permite corrigir um valor combinado com o
@@ -837,6 +959,8 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
   const { itens, loading: itensLoading, reload: reloadItens } = useMapaItens(mapaId);
   const [editarItem, setEditarItem] = useState(null);      // M1
   const [adicionarAberto, setAdicionarAberto] = useState(false);  // M2
+  const [ligarItem, setLigarItem] = useState(null);               // M6
+  const { baixar: baixarPrevisao } = usePrevisoesBaixas();
   const jaNoMapa = useMemo(
     () => new Set((itens || []).map(i => `${i.tipo_origem}:${i.origem_id}`)), [itens]);
   const [previewItem, setPreviewItem] = useState(null);  // {item, fatura|pagamento}
@@ -1022,6 +1146,67 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
     if (!data?.length) return avisoRLS("retirar o pagamento");
     await reloadItens();
     await recalcularTotal();
+  };
+
+  // ── M6 · Ligar a fatura a uma linha que entrou sem ela ───────────────────
+  // A avença entra no mapa na data em que se paga, tenha ou não chegado a
+  // fatura. Quando ela chega, liga-se aqui: a linha passa a ter o documento e
+  // a ocorrência prevista SAI do Fluxo Futuro, para o custo não contar duas
+  // vezes. É esta a peça que resolve as previsões vencidas que já têm
+  // pagamento no banco mas continuam abertas.
+  const ligarFatura = async (it, f) => {
+    const vItem = parseFloat(it.valor) || 0;
+    const vFat = parseFloat(f.valor) || 0;
+    let novoValor = null;
+    if (Math.abs(vFat - vItem) > 0.005) {
+      novoValor = window.confirm(
+        `A fatura é de ${fmtFull(vFat)} e a linha do mapa está em ${fmtFull(vItem)}.\n\n`
+        + "OK: passar a linha para o valor da fatura.\n"
+        + "Cancelar: ligar a fatura e deixar o valor como está."
+      ) ? vFat : null;
+    }
+    // Ligar a fatura é documentar; mudar o valor é alterar o mapa. Só o
+    // segundo é que obriga a aprovar de novo — por isso a confirmação de
+    // anulação só aparece quando o valor muda.
+    if (novoValor != null && !confirmarAnulacao()) return false;
+
+    const alteracoes = { fatura_id: f.id };
+    if (novoValor != null) alteracoes.valor = novoValor;
+    const { data, error } = await supabase.from("mapas_pagamento_itens")
+      .update(alteracoes).eq("id", it.id).select("id");
+    if (error) {
+      const msg = error.message || String(error);
+      alert(/fatura_id/.test(msg)
+        ? "Falta a coluna 'fatura_id' em mapas_pagamento_itens.\n\nCorre o supabase/mapas-edicao.sql."
+        : "Erro ao ligar a fatura:\n\n" + msg);
+      return false;
+    }
+    if (!data?.length) { avisoRLS("ligar a fatura"); return false; }
+
+    // E agora a previsão sai do fluxo. Guarda-se a OCORRÊNCIA, não a regra:
+    // a avença de dezembro sai e janeiro continua lá.
+    const dados = { fatura_id: f.id, empresa: it.empresa || f.empresa,
+                    valor_previsto: vItem, valor_fatura: vFat };
+    let res = null;
+    if (it.tipo_origem === "recorrente") {
+      const { regraId, data: dataOc } = partirOcorrenciaId(it.origem_id);
+      res = await baixarPrevisao({ ...dados, origem: "recorrente", origem_id: regraId,
+                                   data_ocorrencia: dataOc || it.vencimento });
+    } else if (it.tipo_origem === "pagamento_extra") {
+      res = await baixarPrevisao({ ...dados, origem: "manual", origem_id: String(it.origem_id),
+                                   data_ocorrencia: it.vencimento });
+    }
+    // Isto TEM de ser dito. Se a baixa falhar, a fatura fica ligada e a
+    // previsão continua no fluxo — o custo aparece duas vezes e ninguém dá
+    // por isso até ao fecho do mês.
+    if (res?.error || res?.semEfeito) {
+      alert("A fatura ficou ligada à linha, mas a previsão NÃO saiu do Fluxo Futuro "
+        + "— o custo vai aparecer duas vezes.\n\nFalta a tabela 'previsoes_baixas': "
+        + "corre o supabase/mapas-edicao.sql.");
+    }
+    await reloadItens();
+    if (novoValor != null) await recalcularTotal();
+    return true;
   };
 
   const aprovar = async (nivel) => {
@@ -1632,6 +1817,19 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
                               <button onClick={() => removerItem(it)} title="Retirar do mapa"
                                 style={{ background: "#FBEDEB", color: "#A93226", border: "none", padding: "3px 8px",
                                          borderRadius: 5, fontSize: 10, cursor: "pointer" }}>✕</button>
+                              {/* M6 — só faz sentido numa linha que veio de uma
+                                  previsão e ainda não tem fatura. */}
+                              {it.tipo_origem !== "fatura" && !it.fatura_id && (
+                                <button onClick={() => setLigarItem(it)}
+                                  title="Ligar a fatura que corresponde a este custo"
+                                  style={{ background: "#EDF1F5", color: "#2C4A63", border: "none",
+                                           padding: "3px 8px", borderRadius: 5, fontSize: 10,
+                                           cursor: "pointer" }}>🔗</button>
+                              )}
+                              {it.fatura_id && (
+                                <span title="Já tem fatura ligada"
+                                  style={{ color: "#1F7A54", fontSize: 11, alignSelf: "center" }}>🔗</span>
+                              )}
                             </div>
                           )}
                         </td>
@@ -1664,6 +1862,17 @@ function DetalheMapa({ mapaId, mapas, currentUser, profileById, faturas = [], pa
       {editarItem && (
         <EditarItemMapa item={editarItem} onGuardar={guardarItem}
           onFechar={() => setEditarItem(null)} />
+      )}
+      {ligarItem && (
+        <LigarFaturaAoItem
+          alvo={{ descricao: ligarItem.descricao, valor: ligarItem.valor,
+                  data: ligarItem.vencimento, empresa: ligarItem.empresa }}
+          faturas={faturasTodas || faturas}
+          // Uma fatura que já esteja ligada a outra linha não pode aparecer:
+          // seria o mesmo documento a justificar dois pagamentos.
+          excluir={new Set((itens || []).map(i => i.fatura_id).filter(Boolean).map(String))}
+          onLigar={(f) => ligarFatura(ligarItem, f)}
+          onFechar={() => setLigarItem(null)} />
       )}
       {adicionarAberto && (
         <AdicionarAoMapa faturas={faturasTodas || faturas}

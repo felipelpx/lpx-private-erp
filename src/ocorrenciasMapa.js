@@ -17,6 +17,59 @@
 
 const DIA = 86400000;
 
+/** Palavras com mais de 3 letras, sem acentos — para comparar descrições. */
+export const palavrasChave = (t) => new Set(
+  String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-z0-9]+/).filter(w => w.length > 3)
+);
+
+const nDia = (iso) => {
+  const s = String(iso || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  return new Date(s + "T00:00:00").getTime();
+};
+
+/**
+ * Quanto é que esta fatura se parece com este custo previsto.
+ *
+ * Serve para ORDENAR a lista de faturas candidatas, nunca para decidir
+ * sozinho: quem liga é sempre quem está a ver. Pesa o valor a 50%, a data a
+ * 25% e as palavras em comum a 25%, e devolve também os motivos em português
+ * para a pessoa perceber porque é que aquela está no topo.
+ *
+ * Trazido do conciliacao.js do ERP da Rio Capital.
+ */
+export function pontuar(previsto, fat) {
+  const vp = Math.abs(parseFloat(previsto.valor) || 0);
+  const vf = Math.abs(parseFloat(fat.valor) || 0);
+  const maior = Math.max(vp, vf, 1);
+  const difRel = Math.abs(vp - vf) / maior;
+  const sValor = Math.max(0, 1 - difRel * 4);          // zero se diferir mais de 25%
+
+  const dataFat = fat.previsao_pagamento || fat.vencimento;
+  const a = nDia(previsto.data), b = nDia(dataFat);
+  let dias = null, sData = 0.5;
+  if (a != null && b != null) {
+    dias = Math.round(Math.abs(a - b) / DIA);
+    sData = Math.max(0, 1 - dias / 90);                // zero a partir de 3 meses
+  }
+
+  const pa = palavrasChave(previsto.descricao);
+  const pb = palavrasChave(`${fat.fornecedor || ""} ${fat.fatura || ""}`);
+  let comuns = 0; pa.forEach(w => { if (pb.has(w)) comuns++; });
+  const sTexto = pa.size ? Math.min(1, comuns / Math.min(pa.size, 3)) : 0;
+
+  const motivos = [];
+  if (difRel < 0.005) motivos.push("valor igual");
+  else if (sValor > 0) motivos.push(`valor difere ${(difRel * 100).toFixed(1)}%`);
+  if (dias === 0) motivos.push("mesma data");
+  else if (dias != null && dias <= 31) motivos.push(`${dias} dia${dias === 1 ? "" : "s"} de diferença`);
+  if (String(previsto.data).slice(0, 7) === String(dataFat || "").slice(0, 7)) motivos.push("mesmo mês");
+  if (comuns > 0) motivos.push(`${comuns} palavra${comuns === 1 ? "" : "s"} em comum`);
+
+  return { score: sValor * 0.5 + sData * 0.25 + sTexto * 0.25, dias, difRel, motivos };
+}
+
 /** A chave de uma baixa: identifica UMA ocorrência, não a regra. */
 export const chaveOcorrencia = (origem, origemId, data) =>
   `${origem}|${origemId}|${String(data).slice(0, 10)}`;
